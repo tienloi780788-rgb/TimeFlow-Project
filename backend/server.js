@@ -4,7 +4,8 @@
  */
 'use strict';
 
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const express = require('express');
 const cors = require('cors');
@@ -81,10 +82,88 @@ app.use((err, req, res, next) => {
   });
 });
 
+/**
+ * Worker quét các nhắc nhở (reminders) đến giờ và tự động tạo thông báo (notifications)
+ */
+async function processDueReminders() {
+  try {
+    const formatBefore = (mins) => {
+      if (mins >= 1440) return `${Math.round(mins / 1440)} ngày`;
+      if (mins >= 60) return `${Math.round(mins / 60)} tiếng`;
+      return `${mins} phút`;
+    };
+
+    const [eventReminders] = await db.promise().query(
+      `SELECT r.reminder_id, r.remind_before, e.user_id, e.title,
+              DATE_FORMAT(e.start_at, '%H:%i %d/%m/%Y') AS start_label
+       FROM reminders r
+       JOIN events e ON r.event_id = e.event_id
+       WHERE r.is_active = TRUE
+         AND r.triggered_at IS NULL
+         AND e.status != 'CANCELLED'
+         AND e.end_at > NOW()
+         AND DATE_SUB(e.start_at, INTERVAL r.remind_before MINUTE) <= NOW()`
+    );
+
+    for (const r of eventReminders) {
+      const [upd] = await db.promise().query(
+        'UPDATE reminders SET triggered_at = NOW() WHERE reminder_id = ? AND triggered_at IS NULL',
+        [r.reminder_id]
+      );
+      if (upd.affectedRows > 0) {
+        await db.promise().query(
+          'INSERT INTO notifications (user_id, reminder_id, title, message) VALUES (?, ?, ?, ?)',
+          [
+            r.user_id,
+            r.reminder_id,
+            `⏰ Nhắc lịch: ${r.title}`,
+            `Sự kiện "${r.title}" sẽ bắt đầu lúc ${r.start_label} (nhắc trước ${formatBefore(r.remind_before)}).`
+          ]
+        );
+      }
+    }
+
+    const [taskReminders] = await db.promise().query(
+      `SELECT r.reminder_id, r.remind_before, t.user_id, t.title,
+              DATE_FORMAT(t.due_at, '%H:%i %d/%m/%Y') AS due_label
+       FROM reminders r
+       JOIN tasks t ON r.task_id = t.task_id
+       WHERE r.is_active = TRUE
+         AND r.triggered_at IS NULL
+         AND t.status != 'COMPLETED'
+         AND t.due_at IS NOT NULL
+         AND DATE_SUB(t.due_at, INTERVAL r.remind_before MINUTE) <= NOW()`
+    );
+
+    for (const r of taskReminders) {
+      const [upd] = await db.promise().query(
+        'UPDATE reminders SET triggered_at = NOW() WHERE reminder_id = ? AND triggered_at IS NULL',
+        [r.reminder_id]
+      );
+      if (upd.affectedRows > 0) {
+        await db.promise().query(
+          'INSERT INTO notifications (user_id, reminder_id, title, message) VALUES (?, ?, ?, ?)',
+          [
+            r.user_id,
+            r.reminder_id,
+            `📝 Nhắc hạn nhiệm vụ: ${r.title}`,
+            `Nhiệm vụ "${r.title}" có hạn chót lúc ${r.due_label} (nhắc trước ${formatBefore(r.remind_before)}).`
+          ]
+        );
+      }
+    }
+  } catch (err) {
+    console.error('[Reminder Worker Error]', err.message);
+  }
+}
+
 // Khởi chạy server nếu được chạy trực tiếp
 if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`[TimeFlow] Server đang chạy tại http://localhost:${PORT}`);
+    // Quét nhắc nhở đến hạn ngay khi khởi động và định kỳ mỗi 30 giây
+    processDueReminders();
+    setInterval(processDueReminders, 30000);
   });
 }
 

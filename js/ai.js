@@ -10,6 +10,21 @@ const aiModule = {
   init() {
     this.bindEvents();
     this.checkAiStatus();
+
+    if (api.getToken()) {
+      this.loadLatestConversation();
+    }
+
+    window.addEventListener('auth:loginSuccess', () => {
+      this.checkAiStatus();
+      this.loadLatestConversation();
+    });
+
+    window.addEventListener('auth:logout', () => {
+      this.activeConversationId = null;
+      this.resetChatMessagesUI();
+      this.closeHistoryPanel();
+    });
   },
 
   async checkAiStatus() {
@@ -78,9 +93,19 @@ const aiModule = {
       });
     }
 
-    const clearChatBtn = document.getElementById('clearChatBtn');
-    if (clearChatBtn) {
-      clearChatBtn.addEventListener('click', () => this.handleClearChat());
+    const newChatBtn = document.getElementById('newChatBtn');
+    if (newChatBtn) {
+      newChatBtn.addEventListener('click', () => this.startNewConversation());
+    }
+
+    const chatHistoryBtn = document.getElementById('chatHistoryBtn');
+    if (chatHistoryBtn) {
+      chatHistoryBtn.addEventListener('click', () => this.toggleHistoryPanel());
+    }
+
+    const closeChatHistoryBtn = document.getElementById('closeChatHistoryBtn');
+    if (closeChatHistoryBtn) {
+      closeChatHistoryBtn.addEventListener('click', () => this.closeHistoryPanel());
     }
 
     // Gửi tin nhắn Chatbot
@@ -394,15 +419,7 @@ const aiModule = {
     if (el) el.remove();
   },
 
-  async handleClearChat() {
-    if (this.activeConversationId && api.getToken()) {
-      try {
-        await api.deleteAiConversation(this.activeConversationId);
-      } catch (err) {
-        console.warn('Không xóa được hội thoại cũ:', err.message);
-      }
-    }
-    this.activeConversationId = null;
+  resetChatMessagesUI() {
     const chatBody = document.getElementById('chatbotMessages');
     if (chatBody) {
       chatBody.innerHTML = `
@@ -411,7 +428,139 @@ const aiModule = {
         </div>
       `;
     }
-    if (window.showToast) window.showToast('Đã tạo cuộc trò chuyện mới.', 'info');
+  },
+
+  async loadLatestConversation() {
+    if (!api.getToken()) return;
+    try {
+      const res = await api.getAiConversations();
+      const list = res?.data || [];
+      if (list.length > 0) {
+        await this.openConversation(list[0].conversation_id, false);
+      } else {
+        this.activeConversationId = null;
+        this.resetChatMessagesUI();
+      }
+    } catch (err) {
+      console.warn('[AI] Không tải được lịch sử hội thoại:', err.message);
+    }
+  },
+
+  async openConversation(conversationId, closePanel = true) {
+    if (!api.getToken() || !conversationId) return;
+    try {
+      const res = await api.getAiMessages(conversationId);
+      const messages = res?.data || [];
+      this.activeConversationId = Number(conversationId);
+
+      const chatBody = document.getElementById('chatbotMessages');
+      if (chatBody) {
+        chatBody.innerHTML = '';
+        if (messages.length === 0) {
+          this.resetChatMessagesUI();
+        } else {
+          messages.forEach(m => {
+            this.appendMessage(m.role === 'USER' ? 'USER' : 'ASSISTANT', m.content);
+          });
+        }
+      }
+
+      if (closePanel) {
+        this.closeHistoryPanel();
+      }
+    } catch (err) {
+      if (window.showToast) window.showToast(`Không mở được hội thoại: ${err.message}`, 'error');
+    }
+  },
+
+  startNewConversation() {
+    this.activeConversationId = null;
+    this.resetChatMessagesUI();
+    this.closeHistoryPanel();
+    const input = document.getElementById('chatbotInput');
+    if (input) input.focus();
+  },
+
+  toggleHistoryPanel() {
+    const panel = document.getElementById('chatHistoryPanel');
+    if (!panel) return;
+    const willOpen = panel.classList.contains('hidden');
+    if (willOpen) {
+      panel.classList.remove('hidden');
+      this.renderHistoryList();
+    } else {
+      panel.classList.add('hidden');
+    }
+  },
+
+  closeHistoryPanel() {
+    const panel = document.getElementById('chatHistoryPanel');
+    if (panel) panel.classList.add('hidden');
+  },
+
+  async renderHistoryList() {
+    const listEl = document.getElementById('chatHistoryList');
+    if (!listEl) return;
+
+    if (!api.getToken()) {
+      listEl.innerHTML = '<div class="chat-history-empty">Vui lòng đăng nhập để xem lịch sử.</div>';
+      return;
+    }
+
+    listEl.innerHTML = '<div class="chat-history-empty">Đang tải lịch sử...</div>';
+    try {
+      const res = await api.getAiConversations();
+      const convs = res?.data || [];
+
+      if (convs.length === 0) {
+        listEl.innerHTML = '<div class="chat-history-empty">Chưa có cuộc trò chuyện nào được lưu.</div>';
+        return;
+      }
+
+      const fmtDate = (dt) => {
+        if (!dt) return '';
+        const d = new Date(dt);
+        if (isNaN(d.getTime())) return String(dt).slice(0, 16);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+
+      listEl.innerHTML = '';
+      convs.forEach(c => {
+        const item = document.createElement('div');
+        const isActive = Number(c.conversation_id) === Number(this.activeConversationId);
+        item.className = `chat-history-item ${isActive ? 'active' : ''}`;
+        item.innerHTML = `
+          <div class="chat-history-info">
+            <div class="chat-history-title">${this.escapeHtml(c.title || 'Cuộc trò chuyện')}</div>
+            <div class="chat-history-date">${fmtDate(c.updated_at || c.created_at)}</div>
+          </div>
+          <button type="button" class="chat-history-del" title="Xóa cuộc trò chuyện này">🗑️</button>
+        `;
+
+        item.addEventListener('click', () => {
+          this.openConversation(c.conversation_id, true);
+        });
+
+        item.querySelector('.chat-history-del').addEventListener('click', async (e) => {
+          e.stopPropagation();
+          try {
+            await api.deleteAiConversation(c.conversation_id);
+            if (Number(c.conversation_id) === Number(this.activeConversationId)) {
+              this.activeConversationId = null;
+              this.resetChatMessagesUI();
+            }
+            await this.renderHistoryList();
+          } catch (err) {
+            if (window.showToast) window.showToast(`Lỗi xóa lịch sử: ${err.message}`, 'error');
+          }
+        });
+
+        listEl.appendChild(item);
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div class="chat-history-empty">Lỗi tải lịch sử: ${this.escapeHtml(err.message)}</div>`;
+    }
   }
 };
 

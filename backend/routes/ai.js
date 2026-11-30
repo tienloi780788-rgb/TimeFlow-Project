@@ -49,12 +49,16 @@ function getVietnamNowInfo() {
     defStart.setUTCHours(defStart.getUTCHours() + 1, 0, 0, 0);
   }
   const defEnd = new Date(defStart.getTime() + 60 * 60 * 1000);
+  const tomorrow = new Date(vnTime.getTime());
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  tomorrow.setUTCHours(23, 59, 59, 0);
 
   return {
     formatted,
     weekday,
     defaultStart: fmt(defStart),
-    defaultEnd: fmt(defEnd)
+    defaultEnd: fmt(defEnd),
+    defaultUrgentDue: fmt(tomorrow)
   };
 }
 
@@ -76,7 +80,22 @@ function extractProposedAction(rawText) {
     const jsonStr = match[1].replace(/```json/gi, '').replace(/```/g, '').trim();
     const parsed = JSON.parse(jsonStr);
 
-    if (parsed && parsed.type === 'CREATE_EVENT' && parsed.data && parsed.data.title && parsed.data.start_at && parsed.data.end_at) {
+    const isPlaceholderTitle = (t) => {
+      const norm = String(t || '').trim().toLowerCase();
+      return !norm || [
+        'nhiệm vụ mới',
+        'nhiệm vụ quan trọng',
+        'nhiệm vụ khẩn cấp',
+        'ghi chú mới',
+        'tên nhiệm vụ',
+        'hoạt động mới',
+        'sự kiện mới',
+        'tên hoạt động',
+        'lịch mới'
+      ].includes(norm);
+    };
+
+    if (parsed && parsed.type === 'CREATE_EVENT' && parsed.data && !isPlaceholderTitle(parsed.data.title) && parsed.data.start_at && parsed.data.end_at) {
       action = {
         type: 'CREATE_EVENT',
         data: {
@@ -88,7 +107,7 @@ function extractProposedAction(rawText) {
           priority: ['LOW', 'MEDIUM', 'HIGH'].includes(parsed.data.priority) ? parsed.data.priority : 'MEDIUM'
         }
       };
-    } else if (parsed && parsed.type === 'CREATE_TASK' && parsed.data && parsed.data.title) {
+    } else if (parsed && parsed.type === 'CREATE_TASK' && parsed.data && !isPlaceholderTitle(parsed.data.title)) {
       action = {
         type: 'CREATE_TASK',
         data: {
@@ -392,7 +411,7 @@ router.post('/chat', async (req, res) => {
       ? pendingTaskRows.map(t => `- ${t.title}${t.due_at ? ` (Hạn: ${t.due_at})` : ''} [Ưu tiên: ${t.priority}]`).join('\n')
       : 'Không có nhiệm vụ nào đang chờ.';
 
-    const { formatted: vnNow, weekday: vnWeekday, defaultStart, defaultEnd } = getVietnamNowInfo();
+    const { formatted: vnNow, weekday: vnWeekday, defaultStart, defaultEnd, defaultUrgentDue } = getVietnamNowInfo();
 
     const systemInstruction = `Bạn là Trợ lý AI TimeFlow thực thi lệnh đặt lịch, tạo nhiệm vụ và báo cáo thống kê cá nhân.
 Thời gian hiện tại (Việt Nam GMT+7): ${vnNow} (${vnWeekday}).
@@ -409,19 +428,30 @@ ${taskContextText}
 QUY TẮC TUYỆT ĐỐI (KHÔNG ĐƯỢC VI PHẠM):
 1. CẤM hỏi lại các câu hỏi dư thừa (như mục tiêu, phương pháp, lý do, trình độ...).
 2. CẤM đưa lời khuyên, mẹo học tập hay động viên trừ khi người dùng chủ động hỏi xin tư vấn.
-3. Khi người dùng hỏi về thống kê, tổng quan, tiến độ, số sự kiện hoặc nhiệm vụ: trả lời ngắn gọn, chính xác dựa trên mục "THỐNG KÊ HIỆN TẠI CỦA NGƯỜI DÙNG" ở trên.
-4. Khi người dùng yêu cầu tạo lịch / lên lịch / đặt lịch / thêm hoạt động (dù KHÔNG nói giờ cụ thể, VD: "tạo lịch học tiếng anh"):
-   - LẬP TỨC tạo đề xuất ngay, KHÔNG hỏi lại!
+3. CẤM TUYỆT ĐỐI tự bịa tên chung chung (như "Nhiệm vụ quan trọng", "Nhiệm vụ mới", "Hoạt động mới", "Sự kiện mới") khi người dùng chưa nói tên công việc/hoạt động cụ thể!
+   - Nếu người dùng muốn tạo nhiệm vụ nhưng CHƯA nói tên công việc cụ thể (VD: "tôi muốn thêm 1 nhiệm vụ vào phần khẩn cấp quan trọng"): KHÔNG xuất thẻ <ACTION>, chỉ hỏi lại đúng 1 câu ngắn: "Bạn muốn đặt tên nhiệm vụ là gì và hạn chót (deadline) khi nào?"
+   - Nếu người dùng muốn tạo lịch nhưng CHƯA nói tên hoạt động cụ thể (VD: "tạo lịch giúp tôi"): KHÔNG xuất thẻ <ACTION>, chỉ hỏi lại đúng 1 câu ngắn: "Bạn muốn tạo lịch cho hoạt động gì và lúc mấy giờ?"
+4. Khi người dùng hỏi về thống kê, tổng quan, tiến độ, số sự kiện hoặc nhiệm vụ: trả lời ngắn gọn, chính xác dựa trên mục "THỐNG KÊ HIỆN TẠI CỦA NGƯỜI DÙNG" ở trên.
+5. Khi người dùng yêu cầu tạo lịch / lên lịch / đặt lịch VÀ ĐÃ CÓ tên hoạt động cụ thể (VD: "tạo lịch học tiếng anh"):
+   - LẬP TỨC tạo đề xuất ngay, KHÔNG hỏi thêm!
    - Nếu người dùng có nêu thời gian (VD: "5 phút tới", "9h sáng mai", "20h tối nay"), tính chính xác start_at từ ${vnNow} và end_at = start_at + 60 phút (trừ khi nêu rõ giờ kết thúc).
    - Nếu người dùng KHÔNG nêu thời gian, dùng ngay khung giờ mặc định: start_at = "${defaultStart}", end_at = "${defaultEnd}".
-   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn (VD: "Mình đã chuẩn bị lịch bên dưới, bạn bấm xác nhận hoặc nhắn lại nếu muốn đổi giờ nhé:") rồi gắn NGAY thẻ <ACTION> ở cuối:
+   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn dùng từ "sự kiện trên lịch" (VD: "Mình đã chuẩn bị sự kiện trên lịch bên dưới, bạn bấm xác nhận hoặc nhắn lại nếu muốn đổi giờ nhé:") rồi gắn NGAY thẻ <ACTION> ở cuối:
    <ACTION>{"type":"CREATE_EVENT","data":{"title":"Tên hoạt động","start_at":"YYYY-MM-DD HH:mm:ss","end_at":"YYYY-MM-DD HH:mm:ss","location":"","description":"","priority":"MEDIUM"}}</ACTION>
-5. Khi người dùng yêu cầu tạo nhiệm vụ / ghi chú / việc cần làm / deadline:
-   - LẬP TỨC tạo đề xuất ngay, KHÔNG hỏi lại!
-   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn rồi gắn NGAY thẻ <ACTION> ở cuối:
+6. Khi người dùng yêu cầu tạo nhiệm vụ / ghi chú / việc cần làm (hoặc nhắc đến Ma trận ưu tiên: khẩn cấp, quan trọng, làm ngay, lên lịch, ủy quyền, loại bỏ, deadline) VÀ ĐÃ CÓ tên nhiệm vụ cụ thể:
+   - Quy tắc Ma trận Eisenhower 2 trục của TimeFlow:
+     + Trục Quan trọng (priority): HIGH / MEDIUM = Quan trọng; LOW = Không quan trọng.
+     + Trục Khẩn cấp (due_at): Có hạn chót và còn <= 7 ngày = Khẩn cấp; > 7 ngày hoặc null = Không khẩn cấp.
+     + Do đó:
+       * "Làm ngay" / "Khẩn cấp & Quan trọng": priority = "HIGH", nếu user không nêu deadline thì đặt due_at = "${defaultUrgentDue}".
+       * "Lên lịch" / "Quan trọng & Không khẩn cấp": priority = "MEDIUM", nếu user không nêu deadline thì đặt due_at = null.
+       * "Uỷ quyền" / "Không quan trọng & Khẩn cấp": priority = "LOW", nếu user không nêu deadline thì đặt due_at = "${defaultUrgentDue}".
+       * "Loại bỏ" / "Không quan trọng & Không khẩn cấp": priority = "LOW", nếu user không nêu deadline thì đặt due_at = null.
+   - LẬP TỨC tạo đề xuất CREATE_TASK ngay, KHÔNG hỏi thêm!
+   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn dùng từ "nhiệm vụ" — TUYỆT ĐỐI KHÔNG dùng từ "lịch" (VD: "Mình đã chuẩn bị nhiệm vụ bên dưới, bạn bấm xác nhận hoặc nhắn lại nếu muốn đổi hạn chót nhé:") rồi gắn NGAY thẻ <ACTION> ở cuối:
    <ACTION>{"type":"CREATE_TASK","data":{"title":"Tên nhiệm vụ","due_at":null,"description":"","priority":"MEDIUM"}}</ACTION>
-   (Nếu có nêu hạn chót thì điền "YYYY-MM-DD HH:mm:ss" vào due_at).
-6. Chỉ khi câu nói hoàn toàn không có tên hoạt động/nhiệm vụ (VD chỉ gõ "tạo lịch") mới hỏi lại đúng 1 câu: "Bạn muốn tạo lịch cho hoạt động gì và lúc mấy giờ?".`;
+   (Nếu user có nêu hạn chót cụ thể thì luôn ưu tiên điền "YYYY-MM-DD HH:mm:ss" theo đúng hạn chót đó).
+7. GIỮ NGUYÊN LOẠI KHI CHỈNH SỬA: Nếu ở lượt trước bạn vừa đề xuất một NHIỆM VỤ (CREATE_TASK) và người dùng nhắn thêm giờ/ngày (VD: "6 giờ sáng", "20h tối mai") để sửa hạn chót, BẮT BUỘC giữ nguyên loại CREATE_TASK và cập nhật due_at — TUYỆT ĐỐI KHÔNG tự chuyển sang CREATE_EVENT! Ngược lại, nếu đang chỉnh sửa sự kiện trên lịch thì giữ nguyên CREATE_EVENT.`;
 
     const contents = historyRows.map(h => ({
       role: h.role === 'ASSISTANT' ? 'model' : 'user',

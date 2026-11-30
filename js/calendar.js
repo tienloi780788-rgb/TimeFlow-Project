@@ -10,10 +10,13 @@ const calendarModule = {
   categories: [],
   selectedEvent: null,
   currentModalDate: new Date(),
+  _liveTimerId: null,
+  _currentLiveEvent: null,
 
   async init() {
     this.bindEvents();
     this.initFullCalendar();
+    this.startLiveCountdown();
 
     // Tải danh mục ngay cả khi chưa đăng nhập (dùng danh mục mặc định)
     await this.loadCategories();
@@ -33,7 +36,131 @@ const calendarModule = {
       if (this.calendar) {
         this.calendar.removeAllEvents();
       }
+      this.updateLiveCountdown();
     });
+  },
+
+  startLiveCountdown() {
+    const banner = document.getElementById('liveEventBanner');
+    if (banner && !banner.dataset.boundClick) {
+      banner.dataset.boundClick = '1';
+      banner.addEventListener('click', () => {
+        if (this._currentLiveEvent) {
+          this.openEditModal(this._currentLiveEvent);
+        }
+      });
+    }
+
+    if (this._liveTimerId) clearInterval(this._liveTimerId);
+    this.updateLiveCountdown();
+    this._liveTimerId = setInterval(() => this.updateLiveCountdown(), 1000);
+  },
+
+  updateLiveCountdown() {
+    const banner = document.getElementById('liveEventBanner');
+    if (!banner) return;
+
+    const nowMs = Date.now();
+    const parseLocalMs = (dtStr) => {
+      if (!dtStr) return NaN;
+      const clean = String(dtStr).replace(' ', 'T').replace('.000Z', '');
+      return new Date(clean).getTime();
+    };
+
+    const validEvents = (this.events || [])
+      .map(ev => ({ ev, startMs: parseLocalMs(ev.start_at), endMs: parseLocalMs(ev.end_at) }))
+      .filter(item => item.ev.status !== 'CANCELLED' && !isNaN(item.startMs) && !isNaN(item.endMs));
+
+    // 1. Ưu tiên sự kiện ĐANG DIỄN RA (start <= now < end)
+    const active = validEvents
+      .filter(item => item.startMs <= nowMs && nowMs < item.endMs)
+      .sort((a, b) => a.endMs - b.endMs)[0];
+
+    // 2. Nếu không có sự kiện đang diễn ra -> tìm sự kiện SẮP DIỄN RA gần nhất trong tương lai
+    const upcoming = !active
+      ? validEvents
+          .filter(item => item.startMs > nowMs)
+          .sort((a, b) => a.startMs - b.startMs)[0]
+      : null;
+
+    const target = active || upcoming;
+    if (!target) {
+      this._currentLiveEvent = null;
+      banner.classList.add('hidden');
+      return;
+    }
+
+    const isOngoing = Boolean(active);
+    const { ev, startMs, endMs } = target;
+    this._currentLiveEvent = ev;
+
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmtHm = (ms) => {
+      const d = new Date(ms);
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const remainingSec = Math.max(0, Math.ceil(((isOngoing ? endMs : startMs) - nowMs) / 1000));
+    const totalHours = Math.floor(remainingSec / 3600);
+    const mins = Math.floor((remainingSec % 3600) / 60);
+    const secs = remainingSec % 60;
+    const timerStr = totalHours > 0
+      ? `${pad(totalHours)}:${pad(mins)}:${pad(secs)}`
+      : `${pad(mins)}:${pad(secs)}`;
+
+    let catName = ev.category_name || '';
+    if (!catName && ev.category_id) {
+      const foundCat = (this.categories || []).find(c => Number(c.category_id) === Number(ev.category_id));
+      if (foundCat) catName = foundCat.name;
+    }
+
+    const statusTextEl = document.getElementById('liveEventStatusText');
+    const titleEl = document.getElementById('liveEventTitle');
+    const catEl = document.getElementById('liveEventCategory');
+    const metaEl = document.getElementById('liveEventTimeMeta');
+    const labelEl = document.getElementById('liveEventCountdownLabel');
+    const timerEl = document.getElementById('liveEventTimer');
+
+    if (titleEl) titleEl.textContent = ev.title || 'Hoạt động';
+    if (catEl) catEl.textContent = (catName || 'KHÁC').toUpperCase();
+    if (timerEl) timerEl.textContent = timerStr;
+
+    banner.classList.remove('warn-orange', 'warn-red', 'upcoming-mode');
+
+    if (isOngoing) {
+      const totalMins = Math.max(1, Math.round((endMs - startMs) / 60000));
+      if (statusTextEl) statusTextEl.textContent = '• ĐANG DIỄN RA';
+      if (metaEl) metaEl.textContent = `${fmtHm(startMs)} – ${fmtHm(endMs)} · ${totalMins} phút`;
+      if (labelEl) labelEl.textContent = 'CÒN LẠI';
+
+      // Đổi màu theo thời gian còn lại: > 5 phút: tím | <= 5 phút: cam | <= 1 phút: đỏ
+      if (remainingSec <= 60) {
+        banner.classList.add('warn-red');
+      } else if (remainingSec <= 300) {
+        banner.classList.add('warn-orange');
+      }
+    } else {
+      const nowDate = new Date(nowMs);
+      const startDate = new Date(startMs);
+      const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      const tomorrow = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1);
+
+      let dayLabelLower = `${pad(startDate.getDate())}/${pad(startDate.getMonth() + 1)}`;
+      if (dayKey(startDate) === dayKey(nowDate)) {
+        dayLabelLower = 'hôm nay';
+      } else if (dayKey(startDate) === dayKey(tomorrow)) {
+        dayLabelLower = 'ngày mai';
+      }
+
+      if (statusTextEl) statusTextEl.textContent = `○ SẮP DIỄN RA · ${dayLabelLower.toUpperCase()}`;
+      if (metaEl) metaEl.textContent = `${fmtHm(startMs)} – ${fmtHm(endMs)} · ${dayLabelLower}`;
+      if (labelEl) labelEl.textContent = 'BẮT ĐẦU SAU';
+
+      // Sự kiện sắp tới luôn giữ 1 màu tím đồng nhất + chấm vàng/cam
+      banner.classList.add('upcoming-mode');
+    }
+
+    banner.classList.remove('hidden');
   },
 
   initFullCalendar() {
@@ -260,6 +387,7 @@ const calendarModule = {
       });
 
       this.calendar.addEventSource(fcEvents);
+      this.updateLiveCountdown();
       this.calendar.refetchEvents();
     } catch (err) {
       console.error('Lỗi tải sự kiện:', err.message);
@@ -458,17 +586,11 @@ const calendarModule = {
     const modal = document.getElementById('eventModal');
     const modalTitle = document.getElementById('eventModalTitle');
     const deleteBtn = document.getElementById('deleteEventBtn');
-    const statusGroup = document.getElementById('eventStatusGroup');
 
     if (!modal) return;
     modal.classList.add('active');
     if (modalTitle) modalTitle.textContent = 'Thêm hoạt động';
     if (deleteBtn) deleteBtn.classList.add('hidden');
-
-    // Yêu cầu: Ẩn trường Trạng thái khi TẠO MỚI, mặc định là SCHEDULED
-    if (statusGroup) statusGroup.classList.add('hidden');
-    const statusSelect = document.getElementById('eventStatusSelect');
-    if (statusSelect) statusSelect.value = 'SCHEDULED';
 
     const form = document.getElementById('eventForm');
     if (form) form.reset();
@@ -527,20 +649,15 @@ const calendarModule = {
     const modal = document.getElementById('eventModal');
     const modalTitle = document.getElementById('eventModalTitle');
     const deleteBtn = document.getElementById('deleteEventBtn');
-    const statusGroup = document.getElementById('eventStatusGroup');
 
     if (!modal) return;
     modal.classList.add('active');
     if (modalTitle) modalTitle.textContent = 'Chỉnh sửa hoạt động';
     if (deleteBtn) deleteBtn.classList.remove('hidden');
 
-    // Yêu cầu: Hiện dropdown Trạng thái khi SỬA sự kiện
-    if (statusGroup) statusGroup.classList.remove('hidden');
-
     document.getElementById('eventTitleInput').value = ev.title || '';
     document.getElementById('eventDescInput').value = ev.description || '';
     document.getElementById('eventPrioritySelect').value = ev.priority || 'MEDIUM';
-    document.getElementById('eventStatusSelect').value = ev.status || 'SCHEDULED';
     document.getElementById('eventCategorySelect').value = ev.category_id || '';
 
     if (ev.start_at) {
@@ -589,7 +706,7 @@ const calendarModule = {
     const endTime = document.getElementById('eventEndTimeInput')?.value;
     const priority = document.getElementById('eventPrioritySelect')?.value || 'MEDIUM';
     const status = this.selectedEvent
-      ? (document.getElementById('eventStatusSelect')?.value || 'SCHEDULED')
+      ? (this.selectedEvent.status || 'SCHEDULED')
       : 'SCHEDULED';
     const category_id = document.getElementById('eventCategorySelect')?.value || null;
 
@@ -769,6 +886,11 @@ const calendarModule = {
         return match ? `${match[1]}:${match[2]}` : String(value || '');
       };
 
+      const summary = document.createElement('div');
+      summary.style.cssText = 'font-size:12px; font-weight:600; color:var(--muted); margin-bottom:2px;';
+      summary.textContent = `Tìm thấy ${slots.length} khung giờ trống (${duration} phút/khung):`;
+      listEl.appendChild(summary);
+
       slots.forEach(slot => {
         const startH = hhmm(slot.start);
         const endH = hhmm(slot.end);
@@ -776,8 +898,8 @@ const calendarModule = {
         item.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:var(--surface2); border:1px solid var(--border); border-radius:12px; transition:all 0.15s ease;';
         item.innerHTML = `
           <div>
-            <div style="font-weight:700; font-size:13.5px; color:var(--text);">${startH} – ${endH}</div>
-            <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Khoảng trống: ${slot.duration_minutes} phút</div>
+            <div style="font-weight:700; font-size:13.5px; color:var(--text);">🕒 ${startH} – ${endH}</div>
+            <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Thời lượng: ${slot.duration_minutes} phút</div>
           </div>
           <button type="button" class="btn-time-action" style="padding:6px 14px; font-size:12px; border-radius:8px; cursor:pointer;">
             ➕ Chọn giờ này

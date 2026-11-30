@@ -73,10 +73,7 @@
       <main>
         <header class="topbar">
           <div class="topbar-left">
-            <button id="openAiCreateBtn" class="btn-ai" title="Tạo lịch nhanh bằng tiếng Việt với AI">
-              ✨ Tạo lịch AI
-            </button>
-            <button id="freeSlotsBtn" class="btn-secondary" title="Gợi ý khung giờ còn trống">
+            <button id="freeSlotsBtn" class="btn-ai" title="Gợi ý khung giờ còn trống">
               🔍 Giờ trống
             </button>
             <button id="exportIcsBtn" class="btn-secondary" title="Xuất lịch ra file .ics">
@@ -118,6 +115,26 @@
           <!-- VIEW 1: LỊCH BIỂU (FULLCALENDAR: DAY, WEEK, MONTH + DRAG & DROP) -->
           <section class="view-section" id="weekView">
             <div class="calendar-wrapper">
+              <!-- Thanh đồng hồ đếm ngược cho sự kiện đang diễn ra / sắp diễn ra -->
+              <div id="liveEventBanner" class="live-event-banner hidden" title="Bấm để xem hoặc chỉnh sửa hoạt động">
+                <div class="live-event-left">
+                  <div class="live-pulse-ring"><span class="live-pulse-dot"></span></div>
+                  <div class="live-event-info">
+                    <div class="live-event-meta">
+                      <span class="live-status-text" id="liveEventStatusText">• ĐANG DIỄN RA</span>
+                      <span class="live-category-badge" id="liveEventCategory">KHÁC</span>
+                    </div>
+                    <div class="live-event-title" id="liveEventTitle"></div>
+                    <div class="live-event-sub" id="liveEventTimeMeta"></div>
+                  </div>
+                </div>
+                <div class="live-event-right">
+                  <div class="live-countdown-box">
+                    <div class="live-countdown-label" id="liveEventCountdownLabel">CÒN LẠI</div>
+                    <div class="live-countdown-timer" id="liveEventTimer">00:00</div>
+                  </div>
+                </div>
+              </div>
               <div id="calendar"></div>
             </div>
           </section>
@@ -173,7 +190,7 @@
                           <div class="quad-title-custom">LÀM NGAY</div>
                           <div class="quad-sub-custom">Quan trọng · Khẩn cấp</div>
                         </div>
-                        <button type="button" class="btn-quick-add" data-priority="HIGH" title="Thêm việc khẩn cấp">+</button>
+                        <button type="button" class="btn-quick-add" data-priority="HIGH" data-quadrant="do" title="Thêm việc làm ngay (Quan trọng · Khẩn cấp)">+</button>
                       </div>
                       <div class="quad-inner-box">
                         <div class="quad-task-list" id="quadrantDoList"></div>
@@ -188,7 +205,7 @@
                           <div class="quad-title-custom">LÊN LỊCH</div>
                           <div class="quad-sub-custom">Quan trọng · Không khẩn cấp</div>
                         </div>
-                        <button type="button" class="btn-quick-add" data-priority="MEDIUM" title="Thêm việc lên lịch">+</button>
+                        <button type="button" class="btn-quick-add" data-priority="MEDIUM" data-quadrant="plan" title="Thêm việc lên lịch (Quan trọng · Không khẩn cấp)">+</button>
                       </div>
                       <div class="quad-inner-box">
                         <div class="quad-task-list" id="quadrantPlanList"></div>
@@ -203,7 +220,7 @@
                           <div class="quad-title-custom">UỶ QUYỀN</div>
                           <div class="quad-sub-custom">Không quan trọng · Khẩn cấp</div>
                         </div>
-                        <button type="button" class="btn-quick-add" data-priority="LOW" title="Thêm việc uỷ quyền">+</button>
+                        <button type="button" class="btn-quick-add" data-priority="LOW" data-quadrant="delegate" title="Thêm việc uỷ quyền (Không quan trọng · Khẩn cấp)">+</button>
                       </div>
                       <div class="quad-inner-box">
                         <div class="quad-task-list" id="quadrantDelegateList"></div>
@@ -218,7 +235,7 @@
                           <div class="quad-title-custom">LOẠI BỎ</div>
                           <div class="quad-sub-custom">Không quan trọng · Không khẩn cấp</div>
                         </div>
-                        <button type="button" class="btn-quick-add" data-priority="LOW" title="Thêm việc loại bỏ">+</button>
+                        <button type="button" class="btn-quick-add" data-priority="LOW" data-quadrant="drop" title="Thêm việc loại bỏ (Không quan trọng · Không khẩn cấp)">+</button>
                       </div>
                       <div class="quad-inner-box">
                         <div class="quad-task-list" id="quadrantDropList"></div>
@@ -241,23 +258,101 @@
           <!-- VIEW 3: THỐNG KÊ (STATS) -->
           <section class="view-section hidden" id="statsView">
             <div class="stats-container">
-              <h2>Thống kê & Năng suất</h2>
-              <p class="subtitle">Tổng hợp tình hình thực hiện lịch trình và hoàn thành nhiệm vụ</p>
-              <div class="stats-cards-grid">
+              <!-- Header + Bộ lọc thời gian -->
+              <div class="stats-header-row">
+                <div>
+                  <h2 class="stats-heading">Thống kê &amp; Năng suất</h2>
+                  <p class="subtitle">Tổng hợp tình hình thực hiện lịch trình và hoàn thành nhiệm vụ</p>
+                </div>
+                <div class="stats-range-tabs" id="statsRangeTabs">
+                  <button type="button" class="stats-range-btn active" data-range="week">Tuần này</button>
+                  <button type="button" class="stats-range-btn" data-range="month">Tháng này</button>
+                  <button type="button" class="stats-range-btn" data-range="all">Tất cả</button>
+                </div>
+              </div>
+
+              <!-- 4 thẻ KPI -->
+              <div class="stats-cards-grid stats-cards-4">
                 <div class="stat-card">
-                  <div class="stat-icon">📅</div>
-                  <div class="stat-title">Sự kiện đã lên lịch</div>
+                  <div class="stat-card-top">
+                    <span class="stat-title">Sự kiện đã lên lịch</span>
+                    <span class="stat-icon">📅</span>
+                  </div>
                   <div class="stat-num" id="userTotalEvents">0</div>
+                  <div class="stat-sub" id="userTotalHoursSub">0 giờ tổng cộng</div>
                 </div>
+
                 <div class="stat-card">
-                  <div class="stat-icon">🎯</div>
-                  <div class="stat-title">Nhiệm vụ đã hoàn thành</div>
-                  <div class="stat-num" id="userCompletedTasks">0</div>
+                  <div class="stat-card-top">
+                    <span class="stat-title">Tỷ lệ hoàn thành</span>
+                    <span class="stat-icon">🎯</span>
+                  </div>
+                  <div class="stat-num" id="userCompletionRate">0%</div>
+                  <div class="stat-sub"><span id="userCompletedTasks">0</span> / <span id="userTotalTasks">0</span> nhiệm vụ</div>
                 </div>
+
                 <div class="stat-card">
-                  <div class="stat-icon">⏳</div>
-                  <div class="stat-title">Nhiệm vụ đang làm</div>
+                  <div class="stat-card-top">
+                    <span class="stat-title">Nhiệm vụ đang làm</span>
+                    <span class="stat-icon">⏳</span>
+                  </div>
                   <div class="stat-num" id="userPendingTasks">0</div>
+                  <div class="stat-sub" id="userOverdueSub">Không có việc quá hạn</div>
+                </div>
+
+                <div class="stat-card">
+                  <div class="stat-card-top">
+                    <span class="stat-title">Ngày bận nhất</span>
+                    <span class="stat-icon">⚡</span>
+                  </div>
+                  <div class="stat-num stat-num-sm" id="userBusiestDay">—</div>
+                  <div class="stat-sub" id="userBusiestDaySub">Chưa có dữ liệu</div>
+                </div>
+              </div>
+
+              <!-- Hàng biểu đồ chính: Cột T2-CN + Donut Danh mục -->
+              <div class="stats-two-col">
+                <div class="stats-panel">
+                  <div class="stats-panel-header">
+                    <h3>📊 Thời gian hoạt động theo ngày (T2 → CN)</h3>
+                    <span class="stats-panel-hint" id="statsWeeklyTotalHint">0 giờ</span>
+                  </div>
+                  <div class="weekly-bar-chart" id="statsWeeklyChart"></div>
+                </div>
+
+                <div class="stats-panel">
+                  <div class="stats-panel-header">
+                    <h3>🏷️ Phân bổ thời gian theo Danh mục</h3>
+                    <span class="stats-panel-hint" id="statsCatTotalHint">0 danh mục</span>
+                  </div>
+                  <div class="cat-donut-layout">
+                    <div class="cat-donut-ring" id="statsCategoryDonut">
+                      <div class="cat-donut-hole">
+                        <div class="cat-donut-val" id="statsDonutCenterVal">0h</div>
+                        <div class="cat-donut-lbl">Tổng giờ</div>
+                      </div>
+                    </div>
+                    <div class="cat-donut-legend" id="statsCategoryLegend"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Hàng dưới: Ưu tiên nhiệm vụ + Việc cần chú ý -->
+              <div class="stats-two-col">
+                <div class="stats-panel">
+                  <div class="stats-panel-header">
+                    <h3>🚦 Nhiệm vụ theo Mức ưu tiên</h3>
+                    <span class="stats-panel-hint">Toàn bộ nhiệm vụ</span>
+                  </div>
+                  <div class="priority-bars-list" id="statsPriorityBars"></div>
+                </div>
+
+                <div class="stats-panel">
+                  <div class="stats-panel-header">
+                    <h3>⏰ Việc cần chú ý</h3>
+                    <span class="stats-panel-hint">Quá hạn &amp; sắp đến hạn</span>
+                  </div>
+                  <div class="attention-tasks-list" id="statsAttentionList"></div>
                 </div>
               </div>
             </div>
@@ -339,9 +434,21 @@
             <span class="bot-avatar">🤖</span>
             <span>Trợ lý ảo TimeFlow</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button type="button" id="clearChatBtn" class="close-bot-btn" title="Xóa đoạn chat & bắt đầu mới">🗑️</button>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <button type="button" id="newChatBtn" class="close-bot-btn" title="Cuộc trò chuyện mới">＋</button>
+            <button type="button" id="chatHistoryBtn" class="close-bot-btn" title="Lịch sử trò chuyện">🕘</button>
             <button id="closeChatbotBtn" class="close-bot-btn">✕</button>
+          </div>
+        </div>
+
+        <!-- Panel Lịch sử trò chuyện -->
+        <div id="chatHistoryPanel" class="chat-history-panel hidden">
+          <div class="chat-history-header">
+            <span>🕘 Lịch sử trò chuyện</span>
+            <button type="button" id="closeChatHistoryBtn" class="close-bot-btn" title="Đóng lịch sử">✕</button>
+          </div>
+          <div id="chatHistoryList" class="chat-history-list">
+            <div class="chat-history-empty">Chưa có lịch sử trò chuyện.</div>
           </div>
         </div>
 
@@ -467,7 +574,7 @@
             </div>
           </div>
 
-          <!-- Danh mục, Mức ưu tiên, Nhắc nhở & Trạng thái (Trạng thái ẩn khi tạo mới) -->
+          <!-- Danh mục, Mức ưu tiên & Nhắc nhở -->
           <div class="form-row-custom">
             <div class="form-group-custom flex-1">
               <label class="form-label-custom">Danh mục</label>
@@ -489,14 +596,6 @@
                 <option value="15">15 phút</option>
                 <option value="60">1 tiếng</option>
                 <option value="1440">1 ngày</option>
-              </select>
-            </div>
-            <div class="form-group-custom flex-1 hidden" id="eventStatusGroup">
-              <label class="form-label-custom">Trạng thái</label>
-              <select id="eventStatusSelect" class="form-input-custom">
-                <option value="SCHEDULED" selected>Đã lên lịch</option>
-                <option value="COMPLETED">Đã hoàn thành</option>
-                <option value="CANCELLED">Đã hủy</option>
               </select>
             </div>
           </div>
@@ -538,11 +637,11 @@
             <label class="form-label flex-1">Hạn chót (Deadline)
               <input type="datetime-local" id="taskDueInput" class="form-control" />
             </label>
-            <label class="form-label flex-1">Mức ưu tiên (Ma trận)
+            <label class="form-label flex-1">Mức độ quan trọng
               <select id="taskPrioritySelect" class="form-control">
-                <option value="HIGH">Cao - Làm ngay</option>
-                <option value="MEDIUM" selected>Trung bình - Lên lịch</option>
-                <option value="LOW">Thấp - Ủy quyền/Ghi nhận</option>
+                <option value="HIGH">Cao (Quan trọng)</option>
+                <option value="MEDIUM" selected>Trung bình (Quan trọng)</option>
+                <option value="LOW">Thấp (Không quan trọng)</option>
               </select>
             </label>
           </div>
@@ -617,7 +716,7 @@
         </div>
 
         <p class="modal-sub">
-          Tìm kiếm các khoảng thời gian chưa có lịch trình trong khung giờ hoạt động (08:00 – 22:00).
+          Gợi ý các khung giờ trống liên tiếp từ thời điểm hiện tại đến hết ngày (23:59), chia đúng theo thời lượng bạn chọn.
         </p>
 
         <div class="form-row-custom" style="margin-bottom: 14px;">
@@ -650,7 +749,7 @@
           <div id="freeSlotsEmpty" class="hidden" style="text-align: center; padding: 16px; color: var(--muted); background: var(--surface2); border-radius: 12px; font-size: 13px;">
             Không có khung giờ trống phù hợp trong ngày này.
           </div>
-          <div id="freeSlotsList" class="free-slots-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto;">
+          <div id="freeSlotsList" class="free-slots-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto;">
           </div>
         </div>
 

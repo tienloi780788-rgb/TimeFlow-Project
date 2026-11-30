@@ -156,32 +156,314 @@ const app = {
     };
   },
 
+  _statsRange: 'week',
+  _statsCache: null,
+
+  initStatsRangeTabs() {
+    const container = document.getElementById('statsRangeTabs');
+    if (!container || container.dataset.bound) return;
+    container.dataset.bound = '1';
+
+    container.querySelectorAll('.stats-range-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const range = btn.dataset.range || 'week';
+        this._statsRange = range;
+        container.querySelectorAll('.stats-range-btn').forEach(b => {
+          b.classList.toggle('active', b === btn);
+        });
+        if (this._statsCache) {
+          this.renderUserStats(this._statsCache.events, this._statsCache.tasks, this._statsCache.categories);
+        } else {
+          this.loadUserStats();
+        }
+      });
+    });
+  },
+
   async loadUserStats() {
-    const totalEventsEl = document.getElementById('userTotalEvents');
-    const completedTasksEl = document.getElementById('userCompletedTasks');
-    const pendingTasksEl = document.getElementById('userPendingTasks');
+    this.initStatsRangeTabs();
 
     if (!api.getToken()) {
-      if (totalEventsEl) totalEventsEl.textContent = '0';
-      if (completedTasksEl) completedTasksEl.textContent = '0';
-      if (pendingTasksEl) pendingTasksEl.textContent = '0';
+      this._statsCache = null;
+      this.renderUserStats([], [], []);
       return;
     }
 
     try {
-      const [evRes, taskRes] = await Promise.all([api.getEvents(), api.getTasks()]);
+      const [evRes, taskRes, catRes] = await Promise.all([
+        api.getEvents(),
+        api.getTasks(),
+        api.getCategories().catch(() => ({ data: [] }))
+      ]);
       const events = evRes?.data || [];
       const tasks = taskRes?.data || [];
+      const categories = catRes?.data || [];
 
-      const activeEvents = events.filter(e => e.status !== 'CANCELLED').length;
-      const completedTasks = tasks.filter(t => t.status === 'COMPLETED').length;
-      const pendingTasks = tasks.filter(t => t.status !== 'COMPLETED').length;
-
-      if (totalEventsEl) totalEventsEl.textContent = String(activeEvents);
-      if (completedTasksEl) completedTasksEl.textContent = String(completedTasks);
-      if (pendingTasksEl) pendingTasksEl.textContent = String(pendingTasks);
+      this._statsCache = { events, tasks, categories };
+      this.renderUserStats(events, tasks, categories);
     } catch (err) {
       console.warn('[TimeFlow] Lỗi tải thống kê cá nhân:', err.message);
+    }
+  },
+
+  renderUserStats(allEvents, allTasks, categories) {
+    const parseLocal = (dt) => {
+      if (!dt) return null;
+      const d = new Date(String(dt).replace(' ', 'T').replace('.000Z', ''));
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const fmtHours = (h) => {
+      if (!h || h <= 0) return '0';
+      return Number.isInteger(h) ? String(h) : h.toFixed(1).replace(/\.0$/, '');
+    };
+    const escapeHtml = (str) =>
+      String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const now = new Date();
+    const range = this._statsRange || 'week';
+
+    // Xác định khung thời gian lọc
+    const startOfWeek = new Date(now);
+    const dow = now.getDay() === 0 ? 7 : now.getDay(); // T2=1 ... CN=7
+    startOfWeek.setDate(now.getDate() - (dow - 1));
+    startOfWeek.setHours(0, 0, 0, 0);
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(startOfWeek.getDate() + 6);
+    endOfWeek.setHours(23, 59, 59, 999);
+
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    const inRange = (d) => {
+      if (!d) return range === 'all';
+      if (range === 'week') return d >= startOfWeek && d <= endOfWeek;
+      if (range === 'month') return d >= startOfMonth && d <= endOfMonth;
+      return true;
+    };
+
+    const activeEvents = (allEvents || []).filter(e => e.status !== 'CANCELLED' && inRange(parseLocal(e.start_at)));
+    const filteredTasks = (allTasks || []).filter(t => {
+      if (range === 'all') return true;
+      const ref = parseLocal(t.due_at) || parseLocal(t.created_at);
+      return !ref || inRange(ref);
+    });
+
+    // Tính tổng giờ & phân bổ theo thứ trong tuần (0=T2 ... 6=CN) và theo Danh mục
+    const dayLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    const dayFullNames = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'];
+    const dayHours = [0, 0, 0, 0, 0, 0, 0];
+    const catMap = new Map();
+    const catLookup = new Map((categories || []).map(c => [Number(c.category_id), c]));
+
+    let totalHours = 0;
+    activeEvents.forEach(ev => {
+      const s = parseLocal(ev.start_at);
+      const e = parseLocal(ev.end_at);
+      if (!s || !e) return;
+      const hrs = Math.max(0, (e.getTime() - s.getTime()) / 3600000);
+      totalHours += hrs;
+
+      const idx = s.getDay() === 0 ? 6 : s.getDay() - 1;
+      dayHours[idx] += hrs;
+
+      const catObj = ev.category_id ? catLookup.get(Number(ev.category_id)) : null;
+      const catName = ev.category_name || catObj?.name || 'Khác';
+      const catColor = ev.category_color || catObj?.color || '#94a3b8';
+      const key = `${catName}__${catColor}`;
+      const prev = catMap.get(key) || { name: catName, color: catColor, hours: 0, count: 0 };
+      prev.hours += hrs;
+      prev.count += 1;
+      catMap.set(key, prev);
+    });
+
+    // 1. Cập nhật 4 thẻ KPI
+    const totalTasks = filteredTasks.length;
+    const completedTasks = filteredTasks.filter(t => t.status === 'COMPLETED').length;
+    const pendingTasks = totalTasks - completedTasks;
+    const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    const overdueCount = filteredTasks.filter(t => {
+      if (t.status === 'COMPLETED') return false;
+      const due = parseLocal(t.due_at);
+      return due && due.getTime() < now.getTime();
+    }).length;
+
+    let maxIdx = -1;
+    let maxHours = 0;
+    dayHours.forEach((h, i) => {
+      if (h > maxHours) {
+        maxHours = h;
+        maxIdx = i;
+      }
+    });
+
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+
+    setText('userTotalEvents', String(activeEvents.length));
+    setText('userTotalHoursSub', `${fmtHours(totalHours)} giờ tổng cộng`);
+    setText('userCompletionRate', `${completionRate}%`);
+    setText('userCompletedTasks', String(completedTasks));
+    setText('userTotalTasks', String(totalTasks));
+    setText('userPendingTasks', String(pendingTasks));
+
+    const overdueEl = document.getElementById('userOverdueSub');
+    if (overdueEl) {
+      if (overdueCount > 0) {
+        overdueEl.textContent = `⚠️ ${overdueCount} việc đã quá hạn`;
+        overdueEl.classList.add('danger');
+      } else {
+        overdueEl.textContent = 'Không có việc quá hạn';
+        overdueEl.classList.remove('danger');
+      }
+    }
+
+    if (maxIdx >= 0 && maxHours > 0) {
+      setText('userBusiestDay', dayFullNames[maxIdx]);
+      setText('userBusiestDaySub', `${fmtHours(maxHours)} giờ hoạt động`);
+    } else {
+      setText('userBusiestDay', '—');
+      setText('userBusiestDaySub', 'Chưa có dữ liệu');
+    }
+
+    // 2. Biểu đồ cột T2 -> CN
+    setText('statsWeeklyTotalHint', `${fmtHours(totalHours)} giờ`);
+    const weeklyEl = document.getElementById('statsWeeklyChart');
+    if (weeklyEl) {
+      const todayIdx = now.getDay() === 0 ? 6 : now.getDay() - 1;
+      const maxBar = Math.max(...dayHours, 1);
+      weeklyEl.innerHTML = dayHours.map((h, i) => {
+        const pct = h > 0 ? Math.max(8, Math.round((h / maxBar) * 100)) : 0;
+        const valText = h > 0 ? `${fmtHours(h)}h` : '';
+        return `
+          <div class="wbar-col ${i === todayIdx ? 'is-today' : ''}" title="${dayFullNames[i]}: ${fmtHours(h)} giờ">
+            <div class="wbar-val">${valText}</div>
+            <div class="wbar-track">
+              <div class="wbar-fill" style="height: ${pct}%"></div>
+            </div>
+            <div class="wbar-lbl">${dayLabels[i]}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 3. Biểu đồ Donut theo Danh mục
+    const catList = Array.from(catMap.values()).sort((a, b) => b.hours - a.hours);
+    setText('statsCatTotalHint', `${catList.length} danh mục`);
+    setText('statsDonutCenterVal', `${fmtHours(totalHours)}h`);
+
+    const donutEl = document.getElementById('statsCategoryDonut');
+    const legendEl = document.getElementById('statsCategoryLegend');
+    if (donutEl && legendEl) {
+      if (catList.length === 0 || totalHours <= 0) {
+        donutEl.style.background = 'var(--surface2)';
+        legendEl.innerHTML = '<div class="stats-empty-msg">Chưa có sự kiện trong khoảng thời gian này.</div>';
+      } else {
+        let acc = 0;
+        const stops = catList.map(c => {
+          const pct = (c.hours / totalHours) * 100;
+          const start = acc;
+          acc += pct;
+          return `${c.color} ${start.toFixed(1)}% ${acc.toFixed(1)}%`;
+        });
+        donutEl.style.background = `conic-gradient(${stops.join(', ')})`;
+
+        legendEl.innerHTML = catList.map(c => {
+          const pct = Math.round((c.hours / totalHours) * 100);
+          return `
+            <div class="cat-legend-item">
+              <div class="cat-legend-left">
+                <span class="cat-legend-dot" style="background:${c.color}"></span>
+                <span class="cat-legend-name">${escapeHtml(c.name)}</span>
+              </div>
+              <span class="cat-legend-meta">${fmtHours(c.hours)}h (${pct}%)</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    // 4. Phân bổ nhiệm vụ theo Mức ưu tiên (dùng toàn bộ nhiệm vụ để có cái nhìn tổng quan)
+    const prioEl = document.getElementById('statsPriorityBars');
+    if (prioEl) {
+      const tasksAll = allTasks || [];
+      const totalAll = Math.max(tasksAll.length, 1);
+      const groups = [
+        { key: 'HIGH', label: '🔴 Ưu tiên Cao', color: '#ef4444' },
+        { key: 'MEDIUM', label: '🟠 Ưu tiên Trung bình', color: '#f59e0b' },
+        { key: 'LOW', label: '🟢 Ưu tiên Thấp', color: '#10b981' }
+      ];
+      prioEl.innerHTML = groups.map(g => {
+        const items = tasksAll.filter(t => (t.priority || 'MEDIUM') === g.key);
+        const done = items.filter(t => t.status === 'COMPLETED').length;
+        const pct = tasksAll.length > 0 ? Math.round((items.length / totalAll) * 100) : 0;
+        return `
+          <div class="pbar-row">
+            <div class="pbar-head">
+              <span>${g.label}</span>
+              <span>${items.length} việc (${done} xong)</span>
+            </div>
+            <div class="pbar-track">
+              <div class="pbar-fill" style="width:${pct}%; background:${g.color};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 5. Việc cần chú ý (nhiệm vụ chưa xong, ưu tiên quá hạn & sắp đến hạn)
+    const attnEl = document.getElementById('statsAttentionList');
+    if (attnEl) {
+      const pendingList = (allTasks || [])
+        .filter(t => t.status !== 'COMPLETED')
+        .map(t => ({ task: t, due: parseLocal(t.due_at) }))
+        .sort((a, b) => {
+          if (a.due && b.due) return a.due.getTime() - b.due.getTime();
+          if (a.due) return -1;
+          if (b.due) return 1;
+          return 0;
+        })
+        .slice(0, 5);
+
+      if (pendingList.length === 0) {
+        attnEl.innerHTML = '<div class="stats-empty-msg">🎉 Tuyệt vời! Bạn không có nhiệm vụ nào tồn đọng.</div>';
+      } else {
+        const pad = (n) => String(n).padStart(2, '0');
+        attnEl.innerHTML = '';
+        pendingList.forEach(({ task, due }) => {
+          const item = document.createElement('div');
+          item.className = 'attn-item';
+          let badgeClass = 'normal';
+          let badgeText = 'Không hạn';
+
+          if (due) {
+            const diffHrs = (due.getTime() - now.getTime()) / 3600000;
+            const dateLbl = `${pad(due.getDate())}/${pad(due.getMonth() + 1)} ${pad(due.getHours())}:${pad(due.getMinutes())}`;
+            if (diffHrs < 0) {
+              badgeClass = 'overdue';
+              badgeText = `Quá hạn · ${dateLbl}`;
+            } else if (diffHrs <= 24) {
+              badgeClass = 'soon';
+              badgeText = `Sắp hạn · ${dateLbl}`;
+            } else {
+              badgeText = dateLbl;
+            }
+          }
+
+          item.innerHTML = `
+            <span class="attn-title">${escapeHtml(task.title)}</span>
+            <span class="attn-badge ${badgeClass}">${badgeText}</span>
+          `;
+          item.addEventListener('click', () => {
+            this.switchView('deadline');
+          });
+          attnEl.appendChild(item);
+        });
+      }
     }
   }
 };

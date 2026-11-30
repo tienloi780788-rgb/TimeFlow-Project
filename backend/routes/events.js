@@ -76,7 +76,7 @@ router.get('/check-conflicts', async (req, res) => {
 
 // ----------------------------------------------------------------
 // GET /api/events/free-slots?date=YYYY-MM-DD&duration=60
-// Gợi ý các khung giờ trống trong ngày (mặc định trong 08:00–22:00)
+// Gợi ý các block giờ trống liên tiếp đúng bằng duration từ max(00:00, hiện tại) đến 23:59
 // ----------------------------------------------------------------
 router.get('/free-slots', async (req, res) => {
   try {
@@ -93,10 +93,23 @@ router.get('/free-slots', async (req, res) => {
       return res.status(400).json({ success: false, message: 'duration phải từ 5 đến 480 phút.' });
     }
 
-    const dayStart = `${date} 08:00:00`;
-    const dayEnd   = `${date} 22:00:00`;
+    const dayOriginMs = parseDateTime(`${date} 00:00:00`);
+    const dayEndStr   = `${date} 23:59:59`;
+    const dayEndMs    = parseDateTime(dayEndStr) + 1000; // Tròn 24:00:00 để đủ block cuối ngày
 
-    // Lấy tất cả sự kiện trong ngày (dùng DATE_FORMAT để đồng bộ định dạng chuỗi)
+    // Mốc bắt đầu = max(00:00 của ngày được chọn, thời điểm hiện tại bỏ phần giây)
+    const now = new Date();
+    now.setSeconds(0, 0);
+    const effectiveStartMs = Math.max(dayOriginMs, now.getTime());
+
+    // Nếu là ngày quá khứ hoặc thời gian còn lại trong ngày nhỏ hơn thời lượng yêu cầu
+    if (effectiveStartMs + durationMins * 60 * 1000 > dayEndMs) {
+      return res.json({ success: true, date, duration_minutes: durationMins, data: [] });
+    }
+
+    const effectiveStartStr = formatDateTime(effectiveStartMs);
+
+    // Lấy tất cả sự kiện trùng với khoảng [effectiveStartStr, dayEndStr]
     const [events] = await db.promise().query(
       `SELECT title,
               DATE_FORMAT(start_at, '%Y-%m-%d %H:%i:%s') AS start_at,
@@ -105,10 +118,10 @@ router.get('/free-slots', async (req, res) => {
        WHERE user_id = ? AND status != 'CANCELLED'
          AND start_at < ? AND end_at > ?
        ORDER BY start_at ASC`,
-      [userId, dayEnd, dayStart]
+      [userId, dayEndStr, effectiveStartStr]
     );
 
-    const freeSlots = computeFreeSlots(dayStart, dayEnd, events, durationMins);
+    const freeSlots = computeFreeSlots(effectiveStartStr, dayEndStr, events, durationMins);
     return res.json({ success: true, date, duration_minutes: durationMins, data: freeSlots });
   } catch (err) {
     console.error('[GET /events/free-slots]', err);
@@ -360,24 +373,44 @@ function computeFreeSlots(dayStart, dayEnd, busyEvents, durationMins) {
 
   const durationMs = durationMins * 60 * 1000;
   let cursor = toMs(dayStart);
-  const end  = toMs(dayEnd);
+  const rawEnd = toMs(dayEnd);
+  // Nếu dayEnd là 23:59:59, cho phép tính tròn tới 24:00:00 rồi hiển thị kết thúc tối đa 23:59:00 cùng ngày
+  const isEndOfDay = String(dayEnd).endsWith('23:59:59');
+  const end = isEndOfDay ? rawEnd + 1000 : rawEnd;
+  const maxDisplayEnd = isEndOfDay ? rawEnd - 59000 : rawEnd; // 23:59:00 cùng ngày
 
-  // Sắp xếp sự kiện theo giờ bắt đầu, loại bỏ trùng lặp
+  // Sắp xếp sự kiện theo giờ bắt đầu
   const busy = busyEvents
     .map(e => ({ start: toMs(e.start_at), end: toMs(e.end_at) }))
     .sort((a, b) => a.start - b.start);
 
   const freeSlots = [];
 
+  const pushBlocksInGap = (gapStart, gapEnd) => {
+    let blockStart = gapStart;
+    while (blockStart + durationMs <= gapEnd) {
+      const blockEnd = blockStart + durationMs;
+      const displayEnd = blockEnd > maxDisplayEnd ? maxDisplayEnd : blockEnd;
+      freeSlots.push({
+        start: toStr(blockStart),
+        end: toStr(displayEnd),
+        duration_minutes: durationMins
+      });
+      blockStart = blockEnd;
+    }
+  };
+
   for (const event of busy) {
-    if (cursor < event.start && event.start - cursor >= durationMs) {
-      freeSlots.push({ start: toStr(cursor), end: toStr(event.start), duration_minutes: Math.floor((event.start - cursor) / 60000) });
+    const evStart = Math.min(event.start, end);
+    if (cursor < evStart) {
+      pushBlocksInGap(cursor, evStart);
     }
     cursor = Math.max(cursor, event.end);
+    if (cursor >= end) break;
   }
 
-  if (cursor < end && end - cursor >= durationMs) {
-    freeSlots.push({ start: toStr(cursor), end: toStr(end), duration_minutes: Math.floor((end - cursor) / 60000) });
+  if (cursor < end) {
+    pushBlocksInGap(cursor, end);
   }
 
   return freeSlots;

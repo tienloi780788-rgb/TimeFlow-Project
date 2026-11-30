@@ -109,11 +109,22 @@ const tasksModule = {
       });
     }
 
-    // Các nút thêm nhanh trong 4 ô ma trận
+    // Các nút thêm nhanh trong 4 ô ma trận (điền sẵn Quan trọng + Deadline khẩn cấp nếu cần)
     document.querySelectorAll('.btn-quick-add').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const priority = e.currentTarget.dataset.priority || 'MEDIUM';
-        this.openCreateModal(null, priority);
+        const quadrant = e.currentTarget.dataset.quadrant || '';
+        let prefillDue = null;
+
+        // Ô Làm ngay hoặc Uỷ quyền (Khẩn cấp <= 7 ngày) -> gợi ý sẵn hạn chót ngày mai 23:59
+        if (quadrant === 'do' || quadrant === 'delegate') {
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          const pad = (n) => String(n).padStart(2, '0');
+          prefillDue = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T23:59`;
+        }
+
+        this.openCreateModal(prefillDue, priority);
       });
     });
 
@@ -207,10 +218,21 @@ const tasksModule = {
     q4List.innerHTML = '';
 
     const now = new Date();
+    const nowMs = now.getTime();
+    const URGENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // Khẩn cấp: hạn <= 7 ngày (1 tuần) hoặc đã quá hạn
 
-    this.tasks.forEach(task => {
+    // Sắp xếp việc chưa xong lên trên, việc đã hoàn thành xuống dưới trong cùng ô
+    const orderedTasks = [...this.tasks].sort((a, b) => {
+      const aDone = a.status === 'COMPLETED' ? 1 : 0;
+      const bDone = b.status === 'COMPLETED' ? 1 : 0;
+      return aDone - bDone;
+    });
+
+    orderedTasks.forEach(task => {
       const isCompleted = task.status === 'COMPLETED';
-      const isOverdue = task.due_at && new Date(task.due_at) < now && !isCompleted;
+      const dueDate = task.due_at ? new Date(String(task.due_at).replace(' ', 'T').replace('.000Z', '')) : null;
+      const validDue = dueDate && !isNaN(dueDate.getTime()) ? dueDate : null;
+      const isOverdue = Boolean(validDue && validDue.getTime() < nowMs && !isCompleted);
 
       const itemEl = document.createElement('div');
       itemEl.className = `task-card-pill ${isCompleted ? 'completed' : ''} ${isOverdue ? 'overdue' : ''}`;
@@ -231,14 +253,20 @@ const tasksModule = {
 
       itemEl.addEventListener('click', () => this.openEditModal(task));
 
-      if (isCompleted) {
-        q4List.appendChild(itemEl);
-      } else if (task.priority === 'HIGH') {
-        q1List.appendChild(itemEl);
-      } else if (task.priority === 'MEDIUM') {
-        q2List.appendChild(itemEl);
+      // Phân loại Ma trận Eisenhower theo 2 trục độc lập:
+      // - Trục Quan trọng: priority HIGH hoặc MEDIUM (LOW = Không quan trọng)
+      // - Trục Khẩn cấp: có deadline và còn <= 7 ngày hoặc quá hạn (Không deadline hoặc > 7 ngày = Không khẩn cấp)
+      const isImportant = task.priority === 'HIGH' || task.priority === 'MEDIUM';
+      const isUrgent = Boolean(validDue && (validDue.getTime() - nowMs) <= URGENT_WINDOW_MS);
+
+      if (isImportant && isUrgent) {
+        q1List.appendChild(itemEl); // LÀM NGAY (Quan trọng · Khẩn cấp)
+      } else if (isImportant && !isUrgent) {
+        q2List.appendChild(itemEl); // LÊN LỊCH (Quan trọng · Không khẩn cấp)
+      } else if (!isImportant && isUrgent) {
+        q3List.appendChild(itemEl); // UỶ QUYỀN (Không quan trọng · Khẩn cấp)
       } else {
-        q3List.appendChild(itemEl);
+        q4List.appendChild(itemEl); // LOẠI BỎ (Không quan trọng · Không khẩn cấp)
       }
     });
 
