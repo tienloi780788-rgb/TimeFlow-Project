@@ -1,0 +1,559 @@
+/*
+ * css/notes.css
+ * CSS cho trang "Ghi chú" (Notes / Deadline view)
+ * Bao gồm: Topbar, Ma trận Eisenhower, Bảng tuần 7 cột
+ */
+
+/* =============================================
+   NOTES TOPBAR
+   ============================================= */
+.notes-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.notes-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-nav-arrow {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.btn-nav-arrow:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.notes-week-title {
+  font-weight: 800;
+  font-size: 15px;
+  color: var(--text);
+  min-width: 140px;
+  text-align: center;
+}
+
+.btn-today-pill {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 5px 16px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--text);
+  transition: all 0.15s ease;
+}
+
+.btn-today-pill:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.notes-action-group {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-view-toggle {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 20px;
+  padding: 6px 18px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-view-toggle:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.btn-add-note {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  padding: 8px 18px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 3px 10px rgba(124, 58, 237, 0.3);
+}
+
+.btn-add-note:hover {
+  background: #6d28d9;
+  transform: translateY(-1px);
+}
+
+/* =============================================
+   SHARED SUB-VIEW BASE
+   ============================================= */
+.notes-subview {
+  width: 100%;
+  animation: fadeInUp 0.2s ease;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* =============================================
+   MA TRẬN EISENHOWER (Matrix Sub-View)
+   ============================================= */
+.matrix-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  user-select: none;
+}
+
+/* Hàng tiêu đề trục X (Khẩn cấp / Không khẩn cấp) */
+.matrix-axis-top {
+  display: grid;
+  grid-template-columns: 32px 1fr 1fr;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.axis-spacer {
+  /* Ô trống góc trái trên */
+}
+
+.axis-col-label {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #f59e0b;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+/* Hàng body (gồm trục Y bên trái + grid 2x2) */
+.matrix-body-row {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 12px;
+  min-height: 420px;
+}
+
+.matrix-axis-left {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 12px;
+}
+
+.axis-row-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.axis-row-label span {
+  writing-mode: vertical-lr;
+  transform: rotate(180deg);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f59e0b;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Grid 2×2 */
+.matrix-grid-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 12px;
+}
+
+/* Từng ô (quadrant card) */
+.quad-card {
+  border-radius: 18px;
+  padding: 18px 16px 14px;
+  border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
+  transition: box-shadow 0.2s ease;
+}
+
+.quad-card:hover {
+  box-shadow: 0 6px 24px rgba(0,0,0,0.08);
+}
+
+.card-green {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+
+.card-amber {
+  background: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.card-blue {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.card-red {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+/* Header trong card */
+.quad-header-custom {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.quad-title-custom {
+  font-size: 14px;
+  font-weight: 800;
+  color: #111;
+  line-height: 1.2;
+}
+
+.quad-sub-custom {
+  font-size: 11.5px;
+  color: #555;
+  margin-top: 3px;
+  font-weight: 500;
+}
+
+.btn-quick-add {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #333;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.btn-quick-add:hover {
+  background: rgba(0, 0, 0, 0.2);
+  transform: scale(1.1);
+}
+
+/* Nội dung trong card */
+.quad-inner-box {
+  flex: 1;
+}
+
+.quad-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quad-empty-hint {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.3);
+  font-style: italic;
+  padding: 10px 0 4px;
+  line-height: 1.5;
+}
+
+/* Task pill bên trong quadrant */
+.task-card-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 10px;
+  padding: 7px 10px;
+  cursor: pointer;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  transition: all 0.15s ease;
+}
+
+.task-card-pill:hover {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+
+.task-card-pill.completed .task-name {
+  text-decoration: line-through;
+  opacity: 0.45;
+}
+
+.task-check-circle {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #aaa;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.task-card-pill.completed .task-check-circle {
+  background: #10b981;
+  border-color: #10b981;
+  color: #fff;
+}
+
+.task-body-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #111;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-due-badge {
+  font-size: 11px;
+  color: #666;
+  margin-top: 2px;
+}
+
+/* =============================================
+   BẢNG TUẦN 7 CỘT (Weekly Board Sub-View)
+   ============================================= */
+.weekly-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  min-height: 400px;
+}
+
+.weekly-col {
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.weekly-col:last-child {
+  border-right: none;
+}
+
+/* Header của từng cột ngày */
+.weekly-col-head {
+  padding: 10px 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.col-dow {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.col-dom {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.is-today-badge {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+
+.is-today-col .weekly-col-head {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+/* Body của từng cột ngày */
+.weekly-col-body {
+  flex: 1;
+  padding: 8px;
+  cursor: pointer;
+  min-height: 280px;
+  transition: background 0.15s ease;
+}
+
+.weekly-col-body:hover {
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface2));
+}
+
+.today-dashed-border {
+  border: 2px dashed #c4b5fd;
+  border-radius: 8px;
+  padding: 6px;
+  min-height: calc(100% - 16px);
+  margin: 0;
+}
+
+.col-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.col-placeholder {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  padding: 6px 2px;
+  opacity: 0.7;
+}
+
+/* Task card trong cột */
+.board-task-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.15s ease;
+}
+
+.board-task-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 2px 6px rgba(124, 58, 237, 0.12);
+}
+
+.board-task-card.completed .board-task-title {
+  text-decoration: line-through;
+  opacity: 0.45;
+}
+
+.board-task-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid #aaa;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  transition: all 0.15s ease;
+}
+
+.board-task-card.completed .board-task-check {
+  background: #10b981;
+  border-color: #10b981;
+  color: #fff;
+}
+
+.board-task-title {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+/* =============================================
+   TASK MODAL (thêm/sửa task)
+   ============================================= */
+#taskModalOverlay .modal-box {
+  max-width: 480px;
+}
+
+/* =============================================
+   RESPONSIVE cho màn nhỏ hơn
+   ============================================= */
+@media (max-width: 1024px) {
+  .matrix-grid-custom {
+    gap: 8px;
+  }
+  .quad-card {
+    padding: 14px 12px 10px;
+    min-height: 160px;
+  }
+  .weekly-columns-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .notes-topbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .matrix-body-row {
+    grid-template-columns: 20px 1fr;
+  }
+  .matrix-axis-top {
+    grid-template-columns: 20px 1fr 1fr;
+  }
+  .matrix-grid-custom {
+    grid-template-columns: 1fr;
+    grid-template-rows: unset;
+  }
+  .weekly-columns-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

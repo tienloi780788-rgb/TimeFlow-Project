@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TimeFlow — Quản lý thời gian biểu cá nhân tích hợp AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <!-- FullCalendar v6 (Core + Locales) -->
+    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales-all.global.min.js"></script>
+    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/notes.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- SIDEBAR -->
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="logo">⏱</div>
+          <div>
+            <h1>TimeFlow</h1>
+            <p>Thời gian biểu thông minh</p>
+          </div>
+        </div>
+
+        <nav>
+          <button class="nav-item active" data-view="week">
+            <span class="ico">📅</span> Lịch tuần
+          </button>
+          <button class="nav-item" data-view="deadline">
+            <span class="ico">📝</span> Ghi chú
+          </button>
+          <button class="nav-item" data-view="stats">
+            <span class="ico">📊</span> Thống kê
+          </button>
+          <button class="nav-item hidden" data-view="admin">
+            <span class="ico">🛡️</span> Quản trị Admin
+          </button>
+        </nav>
+
+        <div class="side-foot">
+          <!-- Auth User Info (Bấm vào cả khung để mở Hồ sơ, Đổi mật khẩu & Đăng xuất) -->
+          <div id="userProfile" class="user-profile-box user-profile-clickable hidden" role="button" tabindex="0" title="Quản lý hồ sơ, đổi mật khẩu & đăng xuất">
+            <div class="user-avatar" id="userAvatarDisplay">👤</div>
+            <div class="user-details">
+              <span id="userNameDisplay" class="user-name">Người dùng</span>
+              <span class="user-sub-hint">⚙️ Hồ sơ &amp; Tài khoản ›</span>
+            </div>
+          </div>
+
+          <div id="guestNav" class="guest-box">
+            <button id="openLoginBtn" class="btn-primary w-100">
+              🔑 Đăng nhập / Đăng ký
+            </button>
+          </div>
+
+          <button class="theme-btn" id="themeBtn">
+            🌙 <span class="txt">Chế độ tối</span>
+          </button>
+
+          <div class="sidebar-tip">
+            💡 Mẹo: nhấp vào ô trống trên lịch để tạo hoạt động.
+          </div>
+        </div>
+      </aside>
+
+      <!-- MAIN CONTENT -->
+      <main>
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="openAiCreateBtn" class="btn-ai" title="Tạo lịch nhanh bằng tiếng Việt với AI">
+              ✨ Tạo lịch AI
+            </button>
+            <button id="freeSlotsBtn" class="btn-secondary" title="Gợi ý khung giờ còn trống">
+              🔍 Giờ trống
+            </button>
+            <button id="exportIcsBtn" class="btn-secondary" title="Xuất lịch ra file .ics">
+              📥 Xuất .ics
+            </button>
+            <button id="openCategoriesBtn" class="btn-secondary" title="Quản lý danh mục cá nhân">
+              🏷️ Danh mục
+            </button>
+            <button id="openRemindersBtn" class="btn-secondary" title="Xem & quản lý nhắc nhở">
+              ⏰ Nhắc nhở
+            </button>
+          </div>
+
+          <div class="spacer"></div>
+
+          <!-- Notification Bell -->
+          <div class="notif-wrapper">
+            <button id="notifBtn" class="icon-btn notif-bell" title="Thông báo">
+              🔔
+              <span id="notifBadge" class="notif-badge hidden">0</span>
+            </button>
+            <div id="notifDropdown" class="notif-dropdown">
+              <div class="notif-header">
+                <b>Thông báo</b>
+                <button id="markAllReadBtn" class="btn-text">Đã đọc tất cả</button>
+              </div>
+              <div id="notifList" class="notif-body">
+                <div class="notif-empty">Đang tải thông báo...</div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- AI Banner nếu chưa có API Key -->
+        <div id="aiStatusNotice" class="ai-status-banner hidden"></div>
+
+        <!-- VIEWS -->
+        <div class="views-container">
+          <!-- VIEW 1: LỊCH BIỂU (FULLCALENDAR: DAY, WEEK, MONTH + DRAG & DROP) -->
+          <section class="view-section" id="weekView">
+            <div class="calendar-wrapper">
+              <div id="calendar"></div>
+            </div>
+          </section>
+
+          <!-- VIEW 2: GHI CHÚ (TÍCH HỢP MA TRẬN EISENHOWER VÀ DẠNG BẢNG 7 NGÀY THEO TUẦN) -->
+          <section class="view-section hidden" id="deadlineView">
+            <!-- Thanh điều hướng tuần và chuyển đổi chế độ xem -->
+            <div class="notes-topbar">
+              <div class="notes-nav-group">
+                <button type="button" class="btn-nav-arrow" id="notesPrevWeekBtn" title="Tuần trước">‹</button>
+                <span class="notes-week-title" id="notesWeekTitle">16/11 – 22/11/2026</span>
+                <button type="button" class="btn-nav-arrow" id="notesNextWeekBtn" title="Tuần sau">›</button>
+                <button type="button" class="btn-today-pill" id="notesTodayBtn">Hôm nay</button>
+              </div>
+
+              <div class="spacer"></div>
+
+              <div class="notes-action-group">
+                <!-- Nút chuyển đổi qua lại giữa "Ma trận" và "Dạng bảng tuần" -->
+                <button type="button" class="btn-view-toggle" id="toggleNotesViewBtn" title="Chuyển chế độ xem">
+                  <span id="toggleNotesIcon">🗓</span> <span id="toggleNotesText">Xem tuần</span>
+                </button>
+                <button type="button" id="openAddTaskBtn" class="btn-add-note">
+                  ➕ Thêm ghi chú
+                </button>
+              </div>
+            </div>
+
+            <!-- CHẾ ĐỘ 1: MA TRẬN EISENHOWER (MẶC ĐỊNH - IMAGE 1) -->
+            <div id="notesMatrixSubView" class="notes-subview">
+              <div class="matrix-wrapper">
+                <!-- Tiêu đề trục trên: Khẩn cấp / Không khẩn cấp -->
+                <div class="matrix-axis-top">
+                  <div class="axis-spacer"></div>
+                  <div class="axis-col-label">KHẨN CẤP</div>
+                  <div class="axis-col-label">KHÔNG KHẨN CẤP</div>
+                </div>
+
+                <!-- Thân ma trận -->
+                <div class="matrix-body-row">
+                  <!-- Tiêu đề trục trái: Quan trọng / Không quan trọng -->
+                  <div class="matrix-axis-left">
+                    <div class="axis-row-label"><span>QUAN TRỌNG</span></div>
+                    <div class="axis-row-label"><span>KHÔNG QUAN TRỌNG</span></div>
+                  </div>
+
+                  <!-- 4 Khối ô phần tư -->
+                  <div class="matrix-grid-custom">
+                    <!-- Q1: LÀM NGAY (XANH LÁ) -->
+                    <div class="quad-card card-green">
+                      <div class="quad-header-custom">
+                        <div>
+                          <div class="quad-title-custom">LÀM NGAY</div>
+                          <div class="quad-sub-custom">Quan trọng · Khẩn cấp</div>
+                        </div>
+                        <button type="button" class="btn-quick-add" data-priority="HIGH" title="Thêm việc khẩn cấp">+</button>
+                      </div>
+                      <div class="quad-inner-box">
+                        <div class="quad-task-list" id="quadrantDoList"></div>
+                        <div class="quad-empty-hint" id="hintDo">Việc có thời hạn rõ ràng, hậu quả lớn nếu trễ...</div>
+                      </div>
+                    </div>
+
+                    <!-- Q2: LÊN LỊCH (VÀNG / CAM) -->
+                    <div class="quad-card card-amber">
+                      <div class="quad-header-custom">
+                        <div>
+                          <div class="quad-title-custom">LÊN LỊCH</div>
+                          <div class="quad-sub-custom">Quan trọng · Không khẩn cấp</div>
+                        </div>
+                        <button type="button" class="btn-quick-add" data-priority="MEDIUM" title="Thêm việc lên lịch">+</button>
+                      </div>
+                      <div class="quad-inner-box">
+                        <div class="quad-task-list" id="quadrantPlanList"></div>
+                        <div class="quad-empty-hint" id="hintPlan">Việc giúp tiến gần mục tiêu dài hạn...</div>
+                      </div>
+                    </div>
+
+                    <!-- Q3: UỶ QUYỀN (XANH DƯƠNG) -->
+                    <div class="quad-card card-blue">
+                      <div class="quad-header-custom">
+                        <div>
+                          <div class="quad-title-custom">UỶ QUYỀN</div>
+                          <div class="quad-sub-custom">Không quan trọng · Khẩn cấp</div>
+                        </div>
+                        <button type="button" class="btn-quick-add" data-priority="LOW" title="Thêm việc uỷ quyền">+</button>
+                      </div>
+                      <div class="quad-inner-box">
+                        <div class="quad-task-list" id="quadrantDelegateList"></div>
+                        <div class="quad-empty-hint" id="hintDelegate">Việc cần xong nhưng không đòi hỏi chuyên môn...</div>
+                      </div>
+                    </div>
+
+                    <!-- Q4: LOẠI BỎ (ĐỎ) -->
+                    <div class="quad-card card-red">
+                      <div class="quad-header-custom">
+                        <div>
+                          <div class="quad-title-custom">LOẠI BỎ</div>
+                          <div class="quad-sub-custom">Không quan trọng · Không khẩn cấp</div>
+                        </div>
+                        <button type="button" class="btn-quick-add" data-priority="LOW" title="Thêm việc loại bỏ">+</button>
+                      </div>
+                      <div class="quad-inner-box">
+                        <div class="quad-task-list" id="quadrantDropList"></div>
+                        <div class="quad-empty-hint" id="hintDrop">Việc gây xao nhãng, không mang lại lợi ích...</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- CHẾ ĐỘ 2: DẠNG BẢNG 7 NGÀY THEO TUẦN (IMAGE 2) -->
+            <div id="notesBoardSubView" class="notes-subview hidden">
+              <div class="weekly-columns-grid" id="weeklyBoardContainer">
+                <!-- 7 cột ngày sinh động từ JavaScript -->
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW 3: THỐNG KÊ (STATS) -->
+          <section class="view-section hidden" id="statsView">
+            <div class="stats-container">
+              <h2>Thống kê & Năng suất</h2>
+              <p class="subtitle">Tổng hợp tình hình thực hiện lịch trình và hoàn thành nhiệm vụ</p>
+              <div class="stats-cards-grid">
+                <div class="stat-card">
+                  <div class="stat-icon">📅</div>
+                  <div class="stat-title">Sự kiện đã lên lịch</div>
+                  <div class="stat-num" id="userTotalEvents">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-icon">🎯</div>
+                  <div class="stat-title">Nhiệm vụ đã hoàn thành</div>
+                  <div class="stat-num" id="userCompletedTasks">0</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-icon">⏳</div>
+                  <div class="stat-title">Nhiệm vụ đang làm</div>
+                  <div class="stat-num" id="userPendingTasks">0</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW 4: ADMIN DASHBOARD (DÀNH CHO QUẢN TRỊ VIÊN) -->
+          <section class="view-section hidden" id="adminView">
+            <div class="admin-container">
+              <h2>🛡️ Quản trị hệ thống TimeFlow</h2>
+              <p class="subtitle">Bảng điều khiển và quản lý người dùng</p>
+
+              <div class="admin-stats-grid">
+                <div class="admin-stat-box">
+                  <div class="admin-stat-title">Tổng người dùng</div>
+                  <div class="admin-stat-val" id="statTotalUsers">0</div>
+                </div>
+                <div class="admin-stat-box">
+                  <div class="admin-stat-title">Tài khoản hoạt động</div>
+                  <div class="admin-stat-val text-success" id="statActiveUsers">0</div>
+                </div>
+                <div class="admin-stat-box">
+                  <div class="admin-stat-title">Tổng sự kiện</div>
+                  <div class="admin-stat-val" id="statTotalEvents">0</div>
+                </div>
+                <div class="admin-stat-box">
+                  <div class="admin-stat-title">Tổng nhiệm vụ</div>
+                  <div class="admin-stat-val" id="statTotalTasks">0</div>
+                </div>
+              </div>
+
+              <div class="admin-table-card">
+                <div class="admin-table-filters">
+                  <input type="text" id="adminUserSearch" placeholder="Tìm theo tên hoặc email..." class="search-input" />
+                  <select id="adminRoleFilter" class="filter-select">
+                    <option value="">Tất cả Role</option>
+                    <option value="USER">USER</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                  <select id="adminStatusFilter" class="filter-select">
+                    <option value="">Tất cả Trạng thái</option>
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="LOCKED">LOCKED</option>
+                  </select>
+                </div>
+
+                <div class="table-responsive">
+                  <table class="admin-table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Họ tên</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Trạng thái</th>
+                        <th>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody id="adminUserTableBody">
+                      <tr><td colspan="6" style="text-align:center;">Đang tải danh sách người dùng...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <!-- WIDGET CHATBOT AI (NỔI GÓC DƯỚI PHẢI) -->
+    <div class="chatbot-container">
+      <button id="toggleChatbotBtn" class="chatbot-trigger" title="Hỏi trợ lý AI TimeFlow">
+        💬
+      </button>
+
+      <div id="chatbotWidget" class="chatbot-window">
+        <div class="chatbot-header">
+          <div class="chatbot-title">
+            <span class="bot-avatar">🤖</span>
+            <span>Trợ lý ảo TimeFlow</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" id="clearChatBtn" class="close-bot-btn" title="Xóa đoạn chat & bắt đầu mới">🗑️</button>
+            <button id="closeChatbotBtn" class="close-bot-btn">✕</button>
+          </div>
+        </div>
+
+        <div id="chatbotMessages" class="chatbot-messages">
+          <div class="chat-bubble ai-msg">
+            Xin chào! Tôi là trợ lý ảo TimeFlow. Bạn có thể hỏi tôi về lịch trình sắp tới hoặc nhờ tôi tư vấn phân bổ thời gian học tập & làm việc nhé!
+          </div>
+        </div>
+
+        <form id="chatbotForm" class="chatbot-input-bar">
+          <input type="text" id="chatbotInput" placeholder="Nhập câu hỏi với AI..." autocomplete="off" />
+          <button type="submit" class="send-bot-btn">➤</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 1: AUTH (ĐĂNG NHẬP / ĐĂNG KÝ) -->
+    <div class="modal-overlay" id="authModal">
+      <div class="modal-box auth-box">
+        <button class="modal-close" id="closeAuthModal">✕</button>
+
+        <!-- Form Đăng nhập -->
+        <div id="loginSection">
+          <h2 class="modal-h2">Đăng nhập TimeFlow</h2>
+          <p class="modal-sub">Quản lý lịch trình và nhiệm vụ thông minh</p>
+          <form id="loginForm">
+            <label class="form-label">Email
+              <input type="email" id="loginEmail" required placeholder="name@example.com" class="form-control" />
+            </label>
+            <label class="form-label">Mật khẩu
+              <input type="password" id="loginPassword" required placeholder="••••••••" class="form-control" />
+            </label>
+            <button type="submit" id="loginSubmitBtn" class="btn-primary w-100 mt-2">Đăng nhập</button>
+            <div class="switch-auth-text">
+              Chưa có tài khoản? <a href="#" id="switchToRegister">Đăng ký ngay</a>
+            </div>
+          </form>
+        </div>
+
+        <!-- Form Đăng ký -->
+        <div id="registerSection" class="hidden">
+          <h2 class="modal-h2">Tạo tài khoản mới</h2>
+          <p class="modal-sub">Trải nghiệm quản lý thời gian tích hợp AI</p>
+          <form id="registerForm">
+            <label class="form-label">Họ và tên
+              <input type="text" id="regName" required placeholder="Nguyễn Văn A" class="form-control" />
+            </label>
+            <label class="form-label">Email
+              <input type="email" id="regEmail" required placeholder="name@example.com" class="form-control" />
+            </label>
+            <label class="form-label">Mật khẩu (ít nhất 6 ký tự)
+              <input type="password" id="regPassword" required minlength="6" placeholder="••••••••" class="form-control" />
+            </label>
+            <button type="submit" id="regSubmitBtn" class="btn-primary w-100 mt-2">Đăng ký</button>
+            <div class="switch-auth-text">
+              Đã có tài khoản? <a href="#" id="switchToLogin">Đăng nhập</a>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 2: TẠO/SỬA HOẠT ĐỘNG (THEO GIAO DIỆN GỐC CỦA NGƯỜI DÙNG) -->
+    <div class="modal-overlay" id="eventModal">
+      <div class="modal-box modal-event-custom">
+        <div class="modal-top modal-top-clean">
+          <div>
+            <h2 id="eventModalTitle" class="modal-title-custom">Thêm hoạt động</h2>
+            <div id="eventModalSubtitle" class="modal-subtitle-custom">📅 18/11/2026</div>
+          </div>
+          <button type="button" class="modal-close" id="closeEventModal">✕</button>
+        </div>
+
+        <form id="eventForm" class="modal-form-custom">
+          <!-- Hidden inputs giữ giá trị ISO đầy đủ -->
+          <input type="hidden" id="eventStartInput" />
+          <input type="hidden" id="eventEndInput" />
+
+          <!-- Tiêu đề -->
+          <div class="form-group-custom">
+            <label class="form-label-custom">Tiêu đề</label>
+            <input
+              type="text"
+              id="eventTitleInput"
+              required
+              placeholder="VD: Học tiếng Anh"
+              class="form-input-custom"
+            />
+          </div>
+
+          <!-- Ngày trong tuần · tuần 16/11 – 22/11 -->
+          <div class="form-group-custom">
+            <div class="weekday-label-row">
+              <span class="form-label-custom">Ngày trong tuần</span>
+              <span class="text-subtle" id="eventWeekRangeText">· tuần 16/11 – 22/11</span>
+            </div>
+            <div class="weekday-pills" id="weekdayPillsContainer">
+              <button type="button" class="weekday-pill" data-day="1">Thứ 2</button>
+              <button type="button" class="weekday-pill" data-day="2">Thứ 3</button>
+              <button type="button" class="weekday-pill" data-day="3">Thứ 4</button>
+              <button type="button" class="weekday-pill" data-day="4">Thứ 5</button>
+              <button type="button" class="weekday-pill" data-day="5">Thứ 6</button>
+              <button type="button" class="weekday-pill" data-day="6">Thứ 7</button>
+              <button type="button" class="weekday-pill" data-day="0">CN</button>
+            </div>
+          </div>
+
+          <!-- Giờ bắt đầu và kết thúc -->
+          <div class="form-row-custom">
+            <div class="form-group-custom flex-1">
+              <div class="time-header-row">
+                <span class="form-label-custom">Bắt đầu</span>
+                <button type="button" id="eventBtnNow" class="btn-time-action">⚡ Bây giờ</button>
+              </div>
+              <input type="time" id="eventStartTimeInput" class="form-input-custom time-input-custom" value="12:00" required />
+            </div>
+
+            <div class="form-group-custom flex-1">
+              <div class="time-header-row">
+                <span class="form-label-custom">Kết thúc</span>
+              </div>
+              <input type="time" id="eventEndTimeInput" class="form-input-custom time-input-custom" value="13:00" required />
+            </div>
+          </div>
+
+          <!-- Danh mục, Mức ưu tiên, Nhắc nhở & Trạng thái (Trạng thái ẩn khi tạo mới) -->
+          <div class="form-row-custom">
+            <div class="form-group-custom flex-1">
+              <label class="form-label-custom">Danh mục</label>
+              <select id="eventCategorySelect" class="form-input-custom"></select>
+            </div>
+            <div class="form-group-custom flex-1" id="eventPriorityGroup">
+              <label class="form-label-custom">Mức ưu tiên</label>
+              <select id="eventPrioritySelect" class="form-input-custom">
+                <option value="LOW">Thấp</option>
+                <option value="MEDIUM" selected>Trung bình</option>
+                <option value="HIGH">Cao</option>
+              </select>
+            </div>
+            <div class="form-group-custom flex-1">
+              <label class="form-label-custom">⏰ Nhắc trước</label>
+              <select id="eventReminderSelect" class="form-input-custom">
+                <option value="">Không nhắc</option>
+                <option value="5">5 phút</option>
+                <option value="15">15 phút</option>
+                <option value="60">1 tiếng</option>
+                <option value="1440">1 ngày</option>
+              </select>
+            </div>
+            <div class="form-group-custom flex-1 hidden" id="eventStatusGroup">
+              <label class="form-label-custom">Trạng thái</label>
+              <select id="eventStatusSelect" class="form-input-custom">
+                <option value="SCHEDULED" selected>Đã lên lịch</option>
+                <option value="COMPLETED">Đã hoàn thành</option>
+                <option value="CANCELLED">Đã hủy</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Ghi chú -->
+          <div class="form-group-custom">
+            <label class="form-label-custom">Ghi chú</label>
+            <textarea
+              id="eventDescInput"
+              rows="3"
+              placeholder="Thêm mô tả ngắn..."
+              class="form-input-custom textarea-custom"
+            ></textarea>
+          </div>
+
+          <!-- Modal Footer: Huỷ & Lưu -->
+          <div class="modal-footer-custom">
+            <button type="button" id="deleteEventBtn" class="btn-delete-custom hidden">🗑 Xóa</button>
+            <div class="spacer"></div>
+            <button type="button" id="cancelEventModalBtn" class="btn-cancel-custom">Huỷ</button>
+            <button type="submit" class="btn-submit-custom">Lưu</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 3: TẠO/SỬA NHIỆM VỤ (TASK) -->
+    <div class="modal-overlay" id="taskModal">
+      <div class="modal-box">
+        <div class="modal-top">
+          <h2 id="taskModalTitle" class="modal-h2">Thêm nhiệm vụ mới</h2>
+          <button class="modal-close" id="closeTaskModal">✕</button>
+        </div>
+        <form id="taskForm">
+          <label class="form-label">Tiêu đề nhiệm vụ *
+            <input type="text" id="taskTitleInput" required placeholder="VD: Nộp bản thảo báo cáo" class="form-control" />
+          </label>
+          <div class="form-row">
+            <label class="form-label flex-1">Hạn chót (Deadline)
+              <input type="datetime-local" id="taskDueInput" class="form-control" />
+            </label>
+            <label class="form-label flex-1">Mức ưu tiên (Ma trận)
+              <select id="taskPrioritySelect" class="form-control">
+                <option value="HIGH">Cao - Làm ngay</option>
+                <option value="MEDIUM" selected>Trung bình - Lên lịch</option>
+                <option value="LOW">Thấp - Ủy quyền/Ghi nhận</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="form-label flex-1">Danh mục
+              <select id="taskCategorySelect" class="form-control"></select>
+            </label>
+            <label class="form-label flex-1">⏰ Nhắc trước
+              <select id="taskReminderSelect" class="form-control">
+                <option value="">(Không đặt nhắc nhở)</option>
+                <option value="5">Trước 5 phút</option>
+                <option value="15">Trước 15 phút</option>
+                <option value="60">Trước 1 tiếng</option>
+                <option value="1440">Trước 1 ngày</option>
+              </select>
+            </label>
+          </div>
+          <label class="form-label">Mô tả
+            <textarea id="taskDescInput" rows="2" placeholder="Ghi chú nhiệm vụ..." class="form-control"></textarea>
+          </label>
+          <div class="modal-footer">
+            <button type="button" id="deleteTaskBtn" class="btn-danger hidden">🗑 Xóa</button>
+            <div class="spacer"></div>
+            <button type="submit" class="btn-primary">💾 Lưu nhiệm vụ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 4: TẠO LỊCH THÔNG MINH BẰNG AI (NATURAL LANGUAGE EXTRACT) -->
+    <div class="modal-overlay" id="aiModal">
+      <div class="modal-box">
+        <div class="modal-top">
+          <h2 class="modal-h2">✨ Tạo lịch thông minh với Google Gemini AI</h2>
+          <button class="modal-close" id="closeAiModal">✕</button>
+        </div>
+
+        <p class="modal-sub">
+          Gõ hoặc dán câu tiếng Việt tự nhiên (VD: <i>"Nhắc tôi họp nhóm môn Thực tập lúc 9h sáng mai tại thư viện"</i>), AI sẽ tự động phân tích và tạo lịch.
+        </p>
+
+        <textarea id="aiPromptInput" rows="3" class="form-control" placeholder="Nhập câu miêu tả sự kiện của bạn..."></textarea>
+        
+        <div class="mt-2 text-right">
+          <button type="button" id="aiExtractSubmitBtn" class="btn-ai">Phân tích & Xem trước 🚀</button>
+        </div>
+
+        <!-- Hộp xem trước kết quả AI (Preview & Confirm) -->
+        <div id="aiPreviewBox" class="ai-preview-card hidden">
+          <h4>📋 Kết quả phân tích sự kiện (Xem trước):</h4>
+          <div class="preview-item"><b>Tiêu đề:</b> <span id="prevAiTitle"></span></div>
+          <div class="preview-item"><b>Thời gian:</b> <span id="prevAiTime"></span></div>
+          <div class="preview-item"><b>Địa điểm:</b> <span id="prevAiLoc"></span></div>
+          <div class="preview-item"><b>Mức ưu tiên:</b> <span id="prevAiPriority"></span></div>
+          <div class="preview-item"><b>Mô tả:</b> <span id="prevAiDesc"></span></div>
+
+          <div class="mt-3 text-right">
+            <button type="button" id="aiConfirmCreateBtn" class="btn-primary">
+              ✓ Xác nhận & Thêm vào lịch
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 5: GỢI Ý KHUNG GIỜ TRỐNG -->
+    <div class="modal-overlay" id="freeSlotsModal">
+      <div class="modal-box" style="max-width: 480px;">
+        <div class="modal-top">
+          <h2 class="modal-h2">🔍 Gợi ý khung giờ còn trống</h2>
+          <button class="modal-close" id="closeFreeSlotsModal">✕</button>
+        </div>
+
+        <p class="modal-sub">
+          Tìm kiếm các khoảng thời gian chưa có lịch trình trong khung giờ hoạt động (08:00 – 22:00).
+        </p>
+
+        <div class="form-row-custom" style="margin-bottom: 14px;">
+          <div class="form-group-custom flex-1">
+            <label class="form-label-custom">Ngày cần tìm</label>
+            <input type="date" id="freeSlotsDateInput" class="form-input-custom" />
+          </div>
+          <div class="form-group-custom" style="width: 140px;">
+            <label class="form-label-custom">Thời lượng</label>
+            <select id="freeSlotsDurationSelect" class="form-input-custom">
+              <option value="30">30 phút</option>
+              <option value="60" selected>1 tiếng</option>
+              <option value="90">1.5 tiếng</option>
+              <option value="120">2 tiếng</option>
+              <option value="180">3 tiếng</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <button type="button" id="freeSlotsSearchBtn" class="btn-primary" style="width: 100%; border-radius: 12px; padding: 10px;">
+            🔍 Tìm khung giờ trống
+          </button>
+        </div>
+
+        <div id="freeSlotsResultContainer">
+          <div id="freeSlotsLoading" class="hidden" style="text-align: center; padding: 16px; color: var(--muted);">
+            ⏳ Đang tìm kiếm khung giờ trống...
+          </div>
+          <div id="freeSlotsEmpty" class="hidden" style="text-align: center; padding: 16px; color: var(--muted); background: var(--surface2); border-radius: 12px; font-size: 13px;">
+            Không có khung giờ trống phù hợp trong ngày này.
+          </div>
+          <div id="freeSlotsList" class="free-slots-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto;">
+          </div>
+        </div>
+
+        <div class="modal-footer-custom" style="justify-content: flex-end; margin-top: 16px;">
+          <button type="button" class="btn-cancel-custom" id="dismissFreeSlotsBtn">Đóng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 6: QUẢN LÝ TÀI KHOẢN (HỒ SƠ & ĐỔI MẬT KHẨU) -->
+    <div class="modal-overlay" id="profileModal">
+      <div class="modal-box" style="max-width: 460px;">
+        <div class="modal-top">
+          <h2 class="modal-h2">👤 Quản lý tài khoản</h2>
+          <button class="modal-close" id="closeProfileModal">✕</button>
+        </div>
+
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" data-profile-tab="info">Hồ sơ cá nhân</button>
+          <button type="button" class="auth-tab" data-profile-tab="password">Đổi mật khẩu</button>
+        </div>
+
+        <form id="profileInfoForm">
+          <label class="form-label">Email (không thể đổi)
+            <input type="email" id="profileEmailInput" class="form-control" disabled />
+          </label>
+          <label class="form-label">Họ và tên *
+            <input type="text" id="profileNameInput" class="form-control" required placeholder="Nhập họ tên mới..." />
+          </label>
+          <label class="form-label">URL Ảnh đại diện (Avatar)
+            <input type="url" id="profileAvatarInput" class="form-control" placeholder="https://example.com/avatar.png" />
+          </label>
+          <div class="modal-footer-custom" style="justify-content: flex-end; margin-top: 14px;">
+            <button type="button" class="btn-cancel-custom" id="cancelProfileBtn">Đóng</button>
+            <button type="submit" id="saveProfileBtn" class="btn-submit-custom">Lưu hồ sơ</button>
+          </div>
+        </form>
+
+        <form id="profilePasswordForm" class="hidden">
+          <label class="form-label">Mật khẩu hiện tại *
+            <input type="password" id="currentPasswordInput" class="form-control" required placeholder="••••••••" />
+          </label>
+          <label class="form-label">Mật khẩu mới (tối thiểu 6 ký tự) *
+            <input type="password" id="newPasswordInput" class="form-control" required minlength="6" placeholder="••••••••" />
+          </label>
+          <label class="form-label">Xác nhận mật khẩu mới *
+            <input type="password" id="confirmPasswordInput" class="form-control" required minlength="6" placeholder="••••••••" />
+          </label>
+          <div class="modal-footer-custom" style="justify-content: flex-end; margin-top: 14px;">
+            <button type="button" class="btn-cancel-custom" id="cancelPasswordBtn">Đóng</button>
+            <button type="submit" id="savePasswordBtn" class="btn-submit-custom">Đổi mật khẩu</button>
+          </div>
+        </form>
+
+        <div class="profile-logout-bar">
+          <button type="button" id="logoutBtn" class="btn-delete-custom w-100">🚪 Đăng xuất tài khoản</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 7: QUẢN LÝ DANH MỤC -->
+    <div class="modal-overlay" id="categoriesModal">
+      <div class="modal-box" style="max-width: 520px;">
+        <div class="modal-top">
+          <h2 class="modal-h2">🏷️ Quản lý danh mục</h2>
+          <button class="modal-close" id="closeCategoriesModal">✕</button>
+        </div>
+
+        <form id="categoryForm" class="category-form-box">
+          <input type="hidden" id="catEditId" value="" />
+          <div class="form-row-custom" style="align-items: flex-end;">
+            <div class="form-group-custom flex-1">
+              <label class="form-label-custom">Tên danh mục *</label>
+              <input type="text" id="catNameInput" class="form-input-custom" required placeholder="VD: Tiếng Anh, Gym..." />
+            </div>
+            <div class="form-group-custom" style="width: 120px;">
+              <label class="form-label-custom">Loại</label>
+              <select id="catTypeSelect" class="form-input-custom">
+                <option value="EVENT">Lịch (Event)</option>
+                <option value="TASK">Ghi chú (Task)</option>
+              </select>
+            </div>
+            <div class="form-group-custom" style="width: 60px;">
+              <label class="form-label-custom">Màu</label>
+              <input type="color" id="catColorInput" class="form-input-custom" value="#6366f1" style="padding: 4px; cursor: pointer;" />
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px;">
+            <button type="button" id="catCancelEditBtn" class="btn-cancel-custom hidden">Hủy sửa</button>
+            <button type="submit" id="catSubmitBtn" class="btn-submit-custom">➕ Thêm danh mục</button>
+          </div>
+        </form>
+
+        <div id="categoriesList" class="manage-list-box"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 8: DANH SÁCH NHẮC NHỞ -->
+    <div class="modal-overlay" id="remindersModal">
+      <div class="modal-box" style="max-width: 520px;">
+        <div class="modal-top">
+          <h2 class="modal-h2">⏰ Nhắc nhở đã đặt</h2>
+          <button class="modal-close" id="closeRemindersModal">✕</button>
+        </div>
+        <p class="modal-sub">Danh sách các nhắc nhở tự động cho sự kiện và ghi chú của bạn.</p>
+        <div id="remindersList" class="manage-list-box"></div>
+        <div class="modal-footer-custom" style="justify-content: flex-end; margin-top: 14px;">
+          <button type="button" class="btn-cancel-custom" id="dismissRemindersBtn">Đóng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST THÔNG BÁO -->
+    <div id="toast" class="toast">
+      <span id="toastMsg"></span>
+    </div>
+
+    <!-- JAVASCRIPT MODULES THEO CẤU TRÚC CHUẨN (DEFER ĐẢM BẢO THỨ TỰ THỰC THI) -->
+    <script defer src="js/api.js"></script>
+    <script defer src="js/auth.js"></script>
+    <script defer src="js/calendar.js"></script>
+    <script defer src="js/tasks.js"></script>
+    <script defer src="js/ai.js"></script>
+    <script defer src="js/notifications.js"></script>
+    <script defer src="js/admin.js"></script>
+    <script defer src="js/app.js"></script>
+  </body>
+</html>
