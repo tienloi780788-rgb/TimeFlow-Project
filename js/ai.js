@@ -201,23 +201,176 @@ const aiModule = {
       this.activeConversationId = res.conversation_id;
 
       this.removeTypingIndicator(typingId);
-      this.appendMessage('ASSISTANT', res.reply);
+      this.appendMessage('ASSISTANT', res.reply, res.action || null);
     } catch (err) {
       this.removeTypingIndicator(typingId);
-      this.appendMessage('ASSISTANT', `⚠️ Lỗi: ${err.message}`);
+      if (err.status === 503) {
+        const msgText = err.message || '⚠️ Trợ lý AI hiện đang quá tải, vui lòng thử lại sau ít phút.';
+        this.appendMessage('ASSISTANT', msgText);
+      } else {
+        const msgText = err.message && err.message.startsWith('⚠️') ? err.message : `⚠️ Lỗi: ${err.message}`;
+        this.appendMessage('ASSISTANT', msgText);
+      }
     }
   },
 
-  appendMessage(role, text) {
+  escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  formatMessageHtml(text) {
+    let safe = this.escapeHtml(text || '');
+    // In đậm **text**
+    safe = safe.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    // Gạch đầu dòng "- " hoặc "* " ở đầu dòng
+    safe = safe.replace(/^[\-\*]\s+/gm, '• ');
+    // In nghiêng *text*
+    safe = safe.replace(/\*([^\*\n]+?)\*/g, '<em>$1</em>');
+    // Xuống dòng
+    safe = safe.replace(/\n/g, '<br>');
+    return safe;
+  },
+
+  formatPriorityLabel(priority) {
+    if (priority === 'HIGH') return 'Cao';
+    if (priority === 'LOW') return 'Thấp';
+    return 'Trung bình';
+  },
+
+  appendMessage(role, text, action = null) {
     const chatBody = document.getElementById('chatbotMessages');
     if (!chatBody) return;
 
     const msgEl = document.createElement('div');
     msgEl.className = `chat-bubble ${role === 'USER' ? 'user-msg' : 'ai-msg'}`;
-    msgEl.textContent = text;
+
+    if (role === 'USER') {
+      msgEl.textContent = text;
+    } else {
+      const textWrap = document.createElement('div');
+      textWrap.className = 'chat-msg-text';
+      textWrap.innerHTML = this.formatMessageHtml(text);
+      msgEl.appendChild(textWrap);
+
+      if (action && (action.type === 'CREATE_EVENT' || action.type === 'CREATE_TASK')) {
+        msgEl.appendChild(this.buildActionCard(action));
+      }
+    }
 
     chatBody.appendChild(msgEl);
     chatBody.scrollTop = chatBody.scrollHeight;
+  },
+
+  buildActionCard(action) {
+    const card = document.createElement('div');
+    card.className = 'chat-action-card';
+    const d = action.data || {};
+    const isEvent = action.type === 'CREATE_EVENT';
+
+    let detailsHtml = '';
+    if (isEvent) {
+      detailsHtml = `
+        <div class="chat-action-header">📅 Đề xuất sự kiện trên lịch</div>
+        <div class="chat-action-row"><b>Tên:</b> ${this.escapeHtml(d.title)}</div>
+        <div class="chat-action-row"><b>Bắt đầu:</b> ${this.escapeHtml(d.start_at)}</div>
+        <div class="chat-action-row"><b>Kết thúc:</b> ${this.escapeHtml(d.end_at)}</div>
+        ${d.location ? `<div class="chat-action-row"><b>Địa điểm:</b> ${this.escapeHtml(d.location)}</div>` : ''}
+        <div class="chat-action-row"><b>Ưu tiên:</b> ${this.formatPriorityLabel(d.priority)}</div>
+        ${d.description ? `<div class="chat-action-row"><b>Ghi chú:</b> ${this.escapeHtml(d.description)}</div>` : ''}
+      `;
+    } else {
+      detailsHtml = `
+        <div class="chat-action-header">📝 Đề xuất nhiệm vụ / ghi chú</div>
+        <div class="chat-action-row"><b>Tên:</b> ${this.escapeHtml(d.title)}</div>
+        ${d.due_at ? `<div class="chat-action-row"><b>Hạn chót:</b> ${this.escapeHtml(d.due_at)}</div>` : ''}
+        <div class="chat-action-row"><b>Ưu tiên:</b> ${this.formatPriorityLabel(d.priority)}</div>
+        ${d.description ? `<div class="chat-action-row"><b>Mô tả:</b> ${this.escapeHtml(d.description)}</div>` : ''}
+      `;
+    }
+
+    card.innerHTML = detailsHtml;
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'chat-action-btns';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'chat-btn-confirm';
+    confirmBtn.textContent = isEvent ? '✓ Xác nhận tạo lịch' : '✓ Xác nhận lưu nhiệm vụ';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'chat-btn-cancel';
+    cancelBtn.textContent = 'Hủy';
+
+    confirmBtn.addEventListener('click', async () => {
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      confirmBtn.textContent = 'Đang lưu...';
+
+      try {
+        if (isEvent) {
+          const res = await api.createEvent({
+            title: d.title,
+            description: d.description || '',
+            location: d.location || '',
+            start_at: d.start_at,
+            end_at: d.end_at,
+            priority: d.priority || 'MEDIUM',
+            status: 'SCHEDULED'
+          });
+
+          if (window.calendarModule && window.calendarModule.loadEvents) {
+            await window.calendarModule.loadEvents();
+          }
+
+          if (res.warning && window.showToast) {
+            window.showToast(res.warning, 'warning');
+          } else if (window.showToast) {
+            window.showToast('Đã thêm sự kiện vào lịch thành công!', 'success');
+          }
+
+          btnRow.innerHTML = `<span class="chat-action-status done">✅ Đã thêm vào lịch${res.warning ? ' (có trùng giờ)' : ''}</span>`;
+        } else {
+          await api.createTask({
+            title: d.title,
+            description: d.description || '',
+            due_at: d.due_at || null,
+            priority: d.priority || 'MEDIUM',
+            status: 'PENDING'
+          });
+
+          if (window.tasksModule && window.tasksModule.loadTasks) {
+            await window.tasksModule.loadTasks();
+          }
+
+          if (window.showToast) {
+            window.showToast('Đã lưu nhiệm vụ mới thành công!', 'success');
+          }
+
+          btnRow.innerHTML = '<span class="chat-action-status done">✅ Đã lưu vào Nhiệm vụ / Ghi chú</span>';
+        }
+      } catch (err) {
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+        confirmBtn.textContent = isEvent ? '✓ Xác nhận tạo lịch' : '✓ Xác nhận lưu nhiệm vụ';
+        if (window.showToast) window.showToast(`Lỗi lưu: ${err.message}`, 'error');
+      }
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      btnRow.innerHTML = '<span class="chat-action-status cancelled">Đã hủy</span>';
+    });
+
+    btnRow.appendChild(confirmBtn);
+    btnRow.appendChild(cancelBtn);
+    card.appendChild(btnRow);
+    return card;
   },
 
   appendTypingIndicator() {

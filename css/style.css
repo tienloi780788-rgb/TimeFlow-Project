@@ -2569,6 +2569,79 @@ main {
   font-style: italic;
   color: var(--muted);
 }
+.chat-msg-text {
+  line-height: 1.45;
+  word-break: break-word;
+}
+.chat-action-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chat-action-header {
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+  font-size: 12.5px;
+}
+.chat-action-row {
+  color: var(--text);
+  line-height: 1.35;
+}
+.chat-action-btns {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.chat-btn-confirm {
+  flex: 1;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.chat-btn-confirm:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.chat-btn-confirm:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.chat-btn-cancel {
+  background: var(--surface2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-btn-cancel:hover:not(:disabled) {
+  color: var(--text);
+}
+.chat-action-status {
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-action-status.done {
+  color: #16a34a;
+}
+.chat-action-status.cancelled {
+  color: var(--muted);
+  font-style: italic;
+}
 .chatbot-input-bar {
   display: flex;
   padding: 10px;

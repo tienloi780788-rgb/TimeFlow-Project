@@ -15,10 +15,103 @@ const router = express.Router();
 
 const getDb = (req) => req.db;
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
+const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash'
+];
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 2000;
+const OVERLOADED_MESSAGE = '⚠️ Trợ lý AI hiện đang quá tải, vui lòng thử lại sau ít phút.';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Lấy thời gian hiện tại theo múi giờ Việt Nam (GMT+7) và khung giờ mặc định gần nhất
+ */
+function getVietnamNowInfo() {
+  const now = new Date();
+  const vnTime = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmt = (d) =>
+    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+
+  const formatted = fmt(vnTime);
+  const weekdays = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+  const weekday = weekdays[vnTime.getUTCDay()];
+
+  // Tính khung giờ mặc định gần nhất (giờ tròn kế tiếp, nếu >= 22h thì 08:00 sáng mai)
+  const defStart = new Date(vnTime.getTime());
+  if (defStart.getUTCHours() >= 22) {
+    defStart.setUTCDate(defStart.getUTCDate() + 1);
+    defStart.setUTCHours(8, 0, 0, 0);
+  } else {
+    defStart.setUTCHours(defStart.getUTCHours() + 1, 0, 0, 0);
+  }
+  const defEnd = new Date(defStart.getTime() + 60 * 60 * 1000);
+
+  return {
+    formatted,
+    weekday,
+    defaultStart: fmt(defStart),
+    defaultEnd: fmt(defEnd)
+  };
+}
+
+/**
+ * Bóc tách block <ACTION>{...}</ACTION> từ câu trả lời AI (nếu có)
+ */
+function extractProposedAction(rawText) {
+  if (!rawText) return { cleanText: '', action: null };
+
+  const match = rawText.match(/<ACTION>([\s\S]*?)<\/ACTION>/i);
+  if (!match) {
+    return { cleanText: rawText.trim(), action: null };
+  }
+
+  const cleanText = rawText.replace(/<ACTION>[\s\S]*?<\/ACTION>/i, '').trim();
+  let action = null;
+
+  try {
+    const jsonStr = match[1].replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(jsonStr);
+
+    if (parsed && parsed.type === 'CREATE_EVENT' && parsed.data && parsed.data.title && parsed.data.start_at && parsed.data.end_at) {
+      action = {
+        type: 'CREATE_EVENT',
+        data: {
+          title: String(parsed.data.title).trim(),
+          start_at: String(parsed.data.start_at).trim(),
+          end_at: String(parsed.data.end_at).trim(),
+          location: parsed.data.location ? String(parsed.data.location).trim() : '',
+          description: parsed.data.description ? String(parsed.data.description).trim() : '',
+          priority: ['LOW', 'MEDIUM', 'HIGH'].includes(parsed.data.priority) ? parsed.data.priority : 'MEDIUM'
+        }
+      };
+    } else if (parsed && parsed.type === 'CREATE_TASK' && parsed.data && parsed.data.title) {
+      action = {
+        type: 'CREATE_TASK',
+        data: {
+          title: String(parsed.data.title).trim(),
+          due_at: parsed.data.due_at ? String(parsed.data.due_at).trim() : null,
+          description: parsed.data.description ? String(parsed.data.description).trim() : '',
+          priority: ['LOW', 'MEDIUM', 'HIGH'].includes(parsed.data.priority) ? parsed.data.priority : 'MEDIUM'
+        }
+      };
+    }
+  } catch (err) {
+    console.warn('[AI Action Parse Warning]', err.message);
+  }
+
+  return {
+    cleanText: cleanText || (action ? 'Mình đã chuẩn bị thông tin bên dưới, bạn bấm xác nhận để lưu nhé:' : rawText.trim()),
+    action
+  };
+}
 
 /**
  * Helper gọi Google Gemini API qua SDK @google/genai
+ * Hỗ trợ tự động Retry (tối đa 3 lần, mỗi lần cách nhau 2 giây) và fallback model khi gặp 503/429
  */
 async function callGemini(contents, systemInstruction = '') {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -26,39 +119,70 @@ async function callGemini(contents, systemInstruction = '') {
     return { ok: false, error: 'NO_API_KEY' };
   }
 
-  try {
-    const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey });
+  const config = {
+    temperature: 0.4,
+    maxOutputTokens: 1024
+  };
 
-    const config = {
-      temperature: 0.4,
-      maxOutputTokens: 1024
-    };
+  if (systemInstruction) {
+    config.systemInstruction = systemInstruction;
+  }
 
-    if (systemInstruction) {
-      config.systemInstruction = systemInstruction;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    const modelName = GEMINI_MODELS[(attempt - 1) % GEMINI_MODELS.length];
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents,
+        config
+      });
+
+      const text = response && response.text;
+      if (!text) {
+        return { ok: false, error: 'EMPTY_RESPONSE' };
+      }
+
+      return { ok: true, text: text.trim(), model: modelName };
+    } catch (error) {
+      const status = error.status || error.code;
+      lastError = error;
+      console.error(`[Gemini API Error] Attempt ${attempt}/${MAX_RETRIES} (${modelName}):`, status || '', error.message);
+
+      const isTransient = status === 503 || status === 429;
+      if (isTransient && attempt < MAX_RETRIES) {
+        console.warn(`[Gemini Retry] Gặp lỗi ${status}, đợi ${RETRY_DELAY_MS}ms trước khi thử lại...`);
+        await sleep(RETRY_DELAY_MS);
+        continue;
+      }
+
+      // Nếu là lỗi 404 (model không khả dụng) thì thử ngay model kế tiếp
+      if (status === 404 && attempt < MAX_RETRIES) {
+        continue;
+      }
+
+      break;
     }
+  }
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents,
-      config
-    });
-
-    const text = response && response.text;
-    if (!text) {
-      return { ok: false, error: 'EMPTY_RESPONSE' };
-    }
-
-    return { ok: true, text: text.trim() };
-  } catch (error) {
-    console.error('[Gemini API Error]', error.status || '', error.message);
+  const finalStatus = lastError && (lastError.status || lastError.code);
+  if (finalStatus === 503 || finalStatus === 429) {
     return {
       ok: false,
-      error: error.status ? 'API_ERROR' : 'NETWORK_ERROR',
-      status: error.status,
-      message: error.message
+      error: 'OVERLOADED',
+      status: 503,
+      message: OVERLOADED_MESSAGE
     };
   }
+
+  return {
+    ok: false,
+    error: finalStatus ? 'API_ERROR' : 'NETWORK_ERROR',
+    status: finalStatus,
+    message: lastError ? lastError.message : 'Unknown error'
+  };
 }
 
 /**
@@ -94,11 +218,10 @@ router.post('/extract-event', async (req, res) => {
       });
     }
 
-    const now = new Date();
-    const nowIso = now.toISOString();
+    const { formatted: vnNow, weekday: vnWeekday } = getVietnamNowInfo();
 
     const systemPrompt = `Bạn là bộ máy phân tích ngôn ngữ tự nhiên chuyên trích xuất thông tin lịch trình cho ứng dụng TimeFlow.
-Thời gian tham chiếu hiện tại của hệ thống: ${nowIso} (Múi giờ Việt Nam GMT+7).
+Thời gian hiện tại (Việt Nam GMT+7): ${vnNow} (${vnWeekday}).
 Nhiệm vụ: Phân tích câu nói của người dùng và chuyển đổi thành thông tin sự kiện dạng JSON chuẩn.
 Yêu cầu bắt buộc:
 1. Trả về DUY NHẤT một đối tượng JSON hợp lệ, KHÔNG bọc trong markdown backticks, KHÔNG có lời giải thích ngoài lề.
@@ -111,12 +234,18 @@ Yêu cầu bắt buộc:
   "end_at": "YYYY-MM-DD HH:mm:ss",
   "priority": "LOW" | "MEDIUM" | "HIGH"
 }
-3. Quy tắc tính giờ: Nếu người dùng không chỉ định thời lượng kết thúc, mặc định sự kiện kéo dài 60 phút từ start_at.
+3. Quy tắc tính giờ: Tính chính xác theo giờ hiện tại Việt Nam ở trên (kể cả mốc tương đối như "5 phút tới", "sáng mai 9h"). Nếu người dùng không chỉ định thời lượng kết thúc, mặc định sự kiện kéo dài 60 phút từ start_at.
 4. Ưu tiên: Nếu có từ 'khẩn cấp', 'gấp', 'quan trọng' -> HIGH; bình thường -> MEDIUM.`;
 
     const result = await callGemini([{ role: 'user', parts: [{ text: text.trim() }] }], systemPrompt);
 
     if (!result.ok) {
+      if (result.error === 'OVERLOADED' || result.status === 503 || result.status === 429) {
+        return res.status(503).json({
+          success: false,
+          message: OVERLOADED_MESSAGE
+        });
+      }
       return res.status(502).json({
         success: false,
         message: 'Không thể kết nối đến máy chủ Google Gemini. Vui lòng kiểm tra lại kết nối mạng hoặc tính hợp lệ của GEMINI_API_KEY.'
@@ -196,33 +325,103 @@ router.post('/chat', async (req, res) => {
       [conversation_id, userMessage]
     );
 
-    // 3. Lấy tối đa 10 tin nhắn gần nhất làm ngữ cảnh
+    // 3. Lấy tối đa 6 tin nhắn GẦN NHẤT làm ngữ cảnh (đúng thứ tự thời gian)
     const [historyRows] = await db.promise().query(
-      'SELECT role, content FROM ai_messages WHERE conversation_id = ? ORDER BY message_id ASC LIMIT 10',
+      `SELECT role, content FROM (
+         SELECT message_id, role, content FROM ai_messages
+         WHERE conversation_id = ?
+         ORDER BY message_id DESC LIMIT 6
+       ) recent ORDER BY message_id ASC`,
       [conversation_id]
     );
 
-    // 4. Lấy tóm tắt các sự kiện sắp tới của user để AI có ngữ cảnh trả lời
+    // 4. Lấy thống kê tổng quan, sự kiện sắp tới và nhiệm vụ của user để AI có đầy đủ ngữ cảnh
+    const [[eventStats]] = await db.promise().query(
+      `SELECT
+         COUNT(*) AS total_events,
+         SUM(CASE WHEN status != 'CANCELLED' THEN 1 ELSE 0 END) AS active_events,
+         SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_events
+       FROM events WHERE user_id = ?`,
+      [userId]
+    );
+
+    const [[taskStats]] = await db.promise().query(
+      `SELECT
+         COUNT(*) AS total_tasks,
+         SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_tasks,
+         SUM(CASE WHEN status != 'COMPLETED' THEN 1 ELSE 0 END) AS pending_tasks
+       FROM tasks WHERE user_id = ?`,
+      [userId]
+    );
+
     const [upcomingEvents] = await db.promise().query(
-      `SELECT title, start_at, end_at, location 
-       FROM events 
+      `SELECT title,
+              DATE_FORMAT(start_at, '%Y-%m-%d %H:%i') AS start_at,
+              DATE_FORMAT(end_at, '%Y-%m-%d %H:%i') AS end_at,
+              location
+       FROM events
        WHERE user_id = ? AND status != 'CANCELLED' AND end_at >= NOW()
        ORDER BY start_at ASC LIMIT 5`,
       [userId]
     );
 
+    const [pendingTaskRows] = await db.promise().query(
+      `SELECT title,
+              DATE_FORMAT(due_at, '%Y-%m-%d %H:%i') AS due_at,
+              priority
+       FROM tasks
+       WHERE user_id = ? AND status != 'COMPLETED'
+       ORDER BY due_at IS NULL, due_at ASC LIMIT 5`,
+      [userId]
+    );
+
+    const activeEventsCount = Number(eventStats?.active_events || 0);
+    const completedTasksCount = Number(taskStats?.completed_tasks || 0);
+    const pendingTasksCount = Number(taskStats?.pending_tasks || 0);
+    const totalTasksCount = Number(taskStats?.total_tasks || 0);
+
+    const statsContextText = `- Tổng số sự kiện trên lịch: ${activeEventsCount} sự kiện
+- Nhiệm vụ / ghi chú đã hoàn thành: ${completedTasksCount}
+- Nhiệm vụ / ghi chú đang làm / chưa hoàn thành: ${pendingTasksCount} (Tổng nhiệm vụ: ${totalTasksCount})`;
+
     const eventContextText = upcomingEvents.length > 0
-      ? upcomingEvents.map(e => `- ${e.title}: từ ${e.start_at} đến ${e.end_at} (${e.location || 'Chưa có địa điểm'})`).join('\n')
+      ? upcomingEvents.map(e => `- ${e.title}: ${e.start_at} -> ${e.end_at}${e.location ? ` (${e.location})` : ''}`).join('\n')
       : 'Không có sự kiện sắp tới.';
 
-    const systemInstruction = `Bạn là Trợ lý AI TimeFlow chuyên về quản lý thời gian cá nhân và năng suất công việc cho người dùng.
-Thông tin lịch trình sắp tới của người dùng hiện tại:
+    const taskContextText = pendingTaskRows.length > 0
+      ? pendingTaskRows.map(t => `- ${t.title}${t.due_at ? ` (Hạn: ${t.due_at})` : ''} [Ưu tiên: ${t.priority}]`).join('\n')
+      : 'Không có nhiệm vụ nào đang chờ.';
+
+    const { formatted: vnNow, weekday: vnWeekday, defaultStart, defaultEnd } = getVietnamNowInfo();
+
+    const systemInstruction = `Bạn là Trợ lý AI TimeFlow thực thi lệnh đặt lịch, tạo nhiệm vụ và báo cáo thống kê cá nhân.
+Thời gian hiện tại (Việt Nam GMT+7): ${vnNow} (${vnWeekday}).
+
+THỐNG KÊ HIỆN TẠI CỦA NGƯỜI DÙNG (DỮ LIỆU THẬT TỪ HỆ THỐNG):
+${statsContextText}
+
+LỊCH TRÌNH SẮP TỚI:
 ${eventContextText}
 
-Hướng dẫn ứng xử:
-- Luôn trả lời bằng tiếng Việt lịch sự, thân thiện, ngắn gọn, có cấu trúc.
-- Tư vấn cách phân bổ thời gian hợp lý, giải quyết deadline bị dồn và nhắc nhở các sự kiện quan trọng.
-- Tuyệt đối không tiết lộ thông tin người dùng khác.`;
+NHIỆM VỤ ĐANG LÀM / CHƯA HOÀN THÀNH:
+${taskContextText}
+
+QUY TẮC TUYỆT ĐỐI (KHÔNG ĐƯỢC VI PHẠM):
+1. CẤM hỏi lại các câu hỏi dư thừa (như mục tiêu, phương pháp, lý do, trình độ...).
+2. CẤM đưa lời khuyên, mẹo học tập hay động viên trừ khi người dùng chủ động hỏi xin tư vấn.
+3. Khi người dùng hỏi về thống kê, tổng quan, tiến độ, số sự kiện hoặc nhiệm vụ: trả lời ngắn gọn, chính xác dựa trên mục "THỐNG KÊ HIỆN TẠI CỦA NGƯỜI DÙNG" ở trên.
+4. Khi người dùng yêu cầu tạo lịch / lên lịch / đặt lịch / thêm hoạt động (dù KHÔNG nói giờ cụ thể, VD: "tạo lịch học tiếng anh"):
+   - LẬP TỨC tạo đề xuất ngay, KHÔNG hỏi lại!
+   - Nếu người dùng có nêu thời gian (VD: "5 phút tới", "9h sáng mai", "20h tối nay"), tính chính xác start_at từ ${vnNow} và end_at = start_at + 60 phút (trừ khi nêu rõ giờ kết thúc).
+   - Nếu người dùng KHÔNG nêu thời gian, dùng ngay khung giờ mặc định: start_at = "${defaultStart}", end_at = "${defaultEnd}".
+   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn (VD: "Mình đã chuẩn bị lịch bên dưới, bạn bấm xác nhận hoặc nhắn lại nếu muốn đổi giờ nhé:") rồi gắn NGAY thẻ <ACTION> ở cuối:
+   <ACTION>{"type":"CREATE_EVENT","data":{"title":"Tên hoạt động","start_at":"YYYY-MM-DD HH:mm:ss","end_at":"YYYY-MM-DD HH:mm:ss","location":"","description":"","priority":"MEDIUM"}}</ACTION>
+5. Khi người dùng yêu cầu tạo nhiệm vụ / ghi chú / việc cần làm / deadline:
+   - LẬP TỨC tạo đề xuất ngay, KHÔNG hỏi lại!
+   - Chỉ trả lời ĐÚNG 1 câu ngắn gọn rồi gắn NGAY thẻ <ACTION> ở cuối:
+   <ACTION>{"type":"CREATE_TASK","data":{"title":"Tên nhiệm vụ","due_at":null,"description":"","priority":"MEDIUM"}}</ACTION>
+   (Nếu có nêu hạn chót thì điền "YYYY-MM-DD HH:mm:ss" vào due_at).
+6. Chỉ khi câu nói hoàn toàn không có tên hoạt động/nhiệm vụ (VD chỉ gõ "tạo lịch") mới hỏi lại đúng 1 câu: "Bạn muốn tạo lịch cho hoạt động gì và lúc mấy giờ?".`;
 
     const contents = historyRows.map(h => ({
       role: h.role === 'ASSISTANT' ? 'model' : 'user',
@@ -232,15 +431,21 @@ Hướng dẫn ứng xử:
     const result = await callGemini(contents, systemInstruction);
 
     if (!result.ok) {
+      if (result.error === 'OVERLOADED' || result.status === 503 || result.status === 429) {
+        return res.status(503).json({
+          success: false,
+          message: OVERLOADED_MESSAGE
+        });
+      }
       return res.status(502).json({
         success: false,
         message: 'Không thể kết nối đến máy chủ Google Gemini. Vui lòng kiểm tra lại kết nối mạng hoặc GEMINI_API_KEY.'
       });
     }
 
-    const assistantReply = result.text;
+    const { cleanText: assistantReply, action: proposedAction } = extractProposedAction(result.text);
 
-    // 5. Lưu tin nhắn của trợ lý vào cơ sở dữ liệu
+    // 5. Lưu tin nhắn của trợ lý vào cơ sở dữ liệu (chỉ lưu phần text sạch)
     const [assistantMsg] = await db.promise().query(
       'INSERT INTO ai_messages (conversation_id, role, content) VALUES (?, "ASSISTANT", ?)',
       [conversation_id, assistantReply]
@@ -253,7 +458,8 @@ Hướng dẫn ứng xử:
       success: true,
       conversation_id,
       reply: assistantReply,
-      message_id: assistantMsg.insertId
+      message_id: assistantMsg.insertId,
+      action: proposedAction
     });
   } catch (error) {
     console.error('[POST /ai/chat]', error);

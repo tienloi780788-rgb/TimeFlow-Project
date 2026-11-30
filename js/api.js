@@ -66,7 +66,9 @@ const api = {
           this.setCurrentUser(null);
           window.dispatchEvent(new CustomEvent('auth:expired'));
         }
-        throw new Error(data.message || `Lỗi yêu cầu: ${res.status}`);
+        const apiErr = new Error(data.message || `Lỗi yêu cầu: ${res.status}`);
+        apiErr.status = res.status;
+        throw apiErr;
       }
 
       return data;
