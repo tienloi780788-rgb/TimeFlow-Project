@@ -346,14 +346,88 @@ const calendarModule = {
 
   renderCategoryOptions() {
     const select = document.getElementById('eventCategorySelect');
-    if (!select) return;
-    select.innerHTML = '<option value="">Khác</option>';
-    this.categories.forEach(cat => {
-      const opt = document.createElement('option');
-      opt.value = cat.category_id;
-      opt.textContent = cat.name;
-      select.appendChild(opt);
+    if (select) {
+      select.innerHTML = '<option value="">Khác</option>';
+      this.categories.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat.category_id;
+        opt.textContent = cat.name;
+        select.appendChild(opt);
+      });
+    }
+
+    // Đồng bộ dropdown lọc danh mục trên Topbar (gộp cả danh mục Event + Task)
+    if (window.app?.refreshGlobalCategoryFilter) {
+      window.app.refreshGlobalCategoryFilter();
+    } else {
+      const filterSelect = document.getElementById('globalCategoryFilter');
+      if (filterSelect) {
+        const prev = filterSelect.value;
+        filterSelect.innerHTML = '<option value="">Tất cả danh mục</option><option value="__NONE__">Khác</option>';
+        this.categories.forEach(cat => {
+          const opt = document.createElement('option');
+          opt.value = String(cat.category_id);
+          opt.textContent = cat.name;
+          filterSelect.appendChild(opt);
+        });
+        filterSelect.value = prev;
+      }
+    }
+  },
+
+  getFilteredEvents() {
+    const norm = (s) => window.normalizeSearchText
+      ? window.normalizeSearchText(s)
+      : String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().trim();
+
+    const keyword = norm(document.getElementById('globalSearchInput')?.value || '');
+    const catFilter = document.getElementById('globalCategoryFilter')?.value || '';
+    const catLookup = new Map((this.categories || []).map(c => [String(c.category_id), c.name]));
+
+    return (this.events || []).filter(e => {
+      if (keyword) {
+        const catName = e.category_name || catLookup.get(String(e.category_id || '')) || '';
+        const hay = norm(`${e.title || ''} ${e.description || ''} ${e.location || ''} ${catName}`);
+        if (!hay.includes(keyword)) return false;
+      }
+      if (catFilter === '__NONE__') {
+        if (e.category_id) return false;
+      } else if (catFilter) {
+        if (String(e.category_id || '') !== catFilter) return false;
+      }
+      return true;
     });
+  },
+
+  renderFilteredCalendarEvents() {
+    if (!this.calendar) return;
+    this.calendar.removeAllEvents();
+    const sources = this.calendar.getEventSources();
+    sources.forEach(src => src.remove());
+
+    const filtered = this.getFilteredEvents();
+
+    const fcEvents = filtered.map(e => {
+      let start = e.start_at ? e.start_at.replace(' ', 'T').replace('.000Z', '') : '';
+      let end = e.end_at ? e.end_at.replace(' ', 'T').replace('.000Z', '') : '';
+      return {
+        id: String(e.event_id),
+        title: e.title,
+        start: start,
+        end: end,
+        allDay: false,
+        backgroundColor: e.category_color || '#7c3aed',
+        borderColor: e.category_color || '#7c3aed',
+        textColor: '#ffffff',
+        extendedProps: {
+          description: e.description,
+          priority: e.priority,
+          status: e.status
+        }
+      };
+    });
+
+    this.calendar.addEventSource(fcEvents);
   },
 
   async loadEvents() {
@@ -361,32 +435,7 @@ const calendarModule = {
     try {
       const res = await api.getEvents();
       this.events = res.data || [];
-
-      // Dọn sạch các event source cũ để tránh chồng chéo sự kiện
-      const sources = this.calendar.getEventSources();
-      sources.forEach(src => src.remove());
-
-      const fcEvents = this.events.map(e => {
-        let start = e.start_at ? e.start_at.replace(' ', 'T').replace('.000Z', '') : '';
-        let end = e.end_at ? e.end_at.replace(' ', 'T').replace('.000Z', '') : '';
-        return {
-          id: String(e.event_id),
-          title: e.title,
-          start: start,
-          end: end,
-          allDay: false,
-          backgroundColor: e.category_color || '#7c3aed',
-          borderColor: e.category_color || '#7c3aed',
-          textColor: '#ffffff',
-          extendedProps: {
-            description: e.description,
-            priority: e.priority,
-            status: e.status
-          }
-        };
-      });
-
-      this.calendar.addEventSource(fcEvents);
+      this.renderFilteredCalendarEvents();
       this.updateLiveCountdown();
       this.calendar.refetchEvents();
     } catch (err) {

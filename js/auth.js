@@ -102,6 +102,21 @@ const auth = {
     if (profileInfoForm) {
       profileInfoForm.addEventListener('submit', (e) => this.handleUpdateProfile(e));
     }
+    const pickAvatarBtn = document.getElementById('pickAvatarBtn');
+    const avatarFileInput = document.getElementById('profileAvatarFileInput');
+    if (pickAvatarBtn && avatarFileInput) {
+      pickAvatarBtn.addEventListener('click', () => avatarFileInput.click());
+      avatarFileInput.addEventListener('change', (e) => this.handleAvatarFileSelect(e));
+    }
+    const removeAvatarBtn = document.getElementById('removeAvatarBtn');
+    if (removeAvatarBtn) {
+      removeAvatarBtn.addEventListener('click', () => {
+        this._pendingAvatarDataUrl = null;
+        const hiddenInput = document.getElementById('profileAvatarInput');
+        if (hiddenInput) hiddenInput.value = '';
+        this.renderProfileAvatarPreview(null);
+      });
+    }
     const profilePasswordForm = document.getElementById('profilePasswordForm');
     if (profilePasswordForm) {
       profilePasswordForm.addEventListener('submit', (e) => this.handleChangePassword(e));
@@ -165,6 +180,7 @@ const auth = {
       api.setCurrentUser(res.user);
 
       this.updateUI(res.user);
+      document.getElementById('loginForm')?.reset();
       this.hideModal();
       if (window.showToast) window.showToast(`Chào mừng ${res.user.name || 'bạn'} quay trở lại!`, 'success');
 
@@ -191,15 +207,21 @@ const auth = {
 
     try {
       if (btn) btn.disabled = true;
-      const res = await api.register({ name, email, password });
-      api.setToken(res.token);
-      api.setCurrentUser(res.user);
+      await api.register({ name, email, password });
 
-      this.updateUI(res.user);
-      this.hideModal();
-      if (window.showToast) window.showToast('Đăng ký tài khoản thành công!', 'success');
+      // Không tự động đăng nhập luôn — chuyển sang form Đăng nhập để người dùng tự đăng nhập
+      document.getElementById('registerForm')?.reset();
+      const loginEmailEl = document.getElementById('loginEmail');
+      const loginPassEl = document.getElementById('loginPassword');
+      if (loginEmailEl) loginEmailEl.value = email;
+      if (loginPassEl) loginPassEl.value = '';
 
-      window.dispatchEvent(new CustomEvent('auth:loginSuccess', { detail: res.user }));
+      this.showModal('login');
+      setTimeout(() => loginPassEl?.focus(), 50);
+
+      if (window.showToast) {
+        window.showToast('Đăng ký thành công! Vui lòng đăng nhập để tiếp tục.', 'success');
+      }
     } catch (err) {
       if (window.showToast) window.showToast(err.message, 'error');
     } finally {
@@ -207,8 +229,27 @@ const auth = {
     }
   },
 
+  clearAuthForms() {
+    document.getElementById('loginForm')?.reset();
+    document.getElementById('registerForm')?.reset();
+    document.getElementById('profileInfoForm')?.reset();
+    document.getElementById('profilePasswordForm')?.reset();
+
+    [
+      'loginEmail', 'loginPassword',
+      'regName', 'regEmail', 'regPassword',
+      'profileEmailInput', 'profileNameInput', 'profileAvatarInput',
+      'currentPasswordInput', 'newPasswordInput', 'confirmPasswordInput'
+    ].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    this.renderProfileAvatarPreview(null);
+  },
+
   logout() {
     this.closeProfileModal();
+    this.clearAuthForms();
     api.setToken(null);
     api.setCurrentUser(null);
     this.updateUI(null);
@@ -261,6 +302,7 @@ const auth = {
     const modal = document.getElementById('profileModal');
     if (!modal) return;
 
+    this._pendingAvatarDataUrl = null;
     this.switchProfileTab('info');
     modal.classList.add('active');
 
@@ -269,6 +311,7 @@ const auth = {
       document.getElementById('profileEmailInput').value = cached.email || '';
       document.getElementById('profileNameInput').value = cached.name || '';
       document.getElementById('profileAvatarInput').value = cached.avatar_url || '';
+      this.renderProfileAvatarPreview(cached.avatar_url || null);
     }
 
     try {
@@ -277,6 +320,7 @@ const auth = {
         document.getElementById('profileEmailInput').value = res.data.email || '';
         document.getElementById('profileNameInput').value = res.data.name || '';
         document.getElementById('profileAvatarInput').value = res.data.avatar_url || '';
+        this.renderProfileAvatarPreview(res.data.avatar_url || null);
         api.setCurrentUser({ ...(cached || {}), ...res.data });
         this.updateUI(api.getCurrentUser());
       }
@@ -285,7 +329,86 @@ const auth = {
     }
   },
 
+  renderProfileAvatarPreview(avatarUrl) {
+    const previewEl = document.getElementById('profileAvatarPreview');
+    const removeBtn = document.getElementById('removeAvatarBtn');
+    if (!previewEl) return;
+
+    if (avatarUrl) {
+      previewEl.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = avatarUrl;
+      img.alt = 'Avatar';
+      img.onerror = () => { previewEl.textContent = '👤'; };
+      previewEl.appendChild(img);
+      removeBtn?.classList.remove('hidden');
+    } else {
+      previewEl.textContent = '👤';
+      removeBtn?.classList.add('hidden');
+    }
+  },
+
+  compressImageToDataUrl(file, maxSize = 256) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Tệp ảnh không hợp lệ hoặc bị hỏng.'));
+        img.onload = () => {
+          const side = Math.min(img.width, img.height);
+          const sx = (img.width - side) / 2;
+          const sy = (img.height - side) / 2;
+          const target = Math.min(maxSize, side);
+
+          const canvas = document.createElement('canvas');
+          canvas.width = target;
+          canvas.height = target;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, target, target);
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  },
+
+  async handleAvatarFileSelect(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type || !file.type.startsWith('image/')) {
+      if (window.showToast) window.showToast('Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP)!', 'error');
+      return;
+    }
+
+    const pickBtn = document.getElementById('pickAvatarBtn');
+    try {
+      if (pickBtn) {
+        pickBtn.disabled = true;
+        pickBtn.textContent = '⏳ Đang xử lý...';
+      }
+
+      // Chỉ xem trước trong hộp thoại; chỉ lưu lên máy chủ & đổi trên Sidebar khi người dùng bấm "Lưu hồ sơ"
+      const dataUrl = await this.compressImageToDataUrl(file, 256);
+      this._pendingAvatarDataUrl = dataUrl;
+      this.renderProfileAvatarPreview(dataUrl);
+    } catch (err) {
+      if (window.showToast) window.showToast(err.message || 'Không thể đọc tệp ảnh.', 'error');
+    } finally {
+      if (pickBtn) {
+        pickBtn.disabled = false;
+        pickBtn.textContent = '📷 Tải ảnh từ máy tính';
+      }
+    }
+  },
+
   closeProfileModal() {
+    this._pendingAvatarDataUrl = null;
     const modal = document.getElementById('profileModal');
     if (modal) modal.classList.remove('active');
     document.getElementById('profilePasswordForm')?.reset();
@@ -309,7 +432,7 @@ const auth = {
   async handleUpdateProfile(e) {
     e.preventDefault();
     const name = document.getElementById('profileNameInput')?.value.trim();
-    const avatar_url = document.getElementById('profileAvatarInput')?.value.trim() || null;
+    let avatar_url = document.getElementById('profileAvatarInput')?.value.trim() || null;
     const btn = document.getElementById('saveProfileBtn');
 
     if (!name) {
@@ -319,15 +442,31 @@ const auth = {
 
     try {
       if (btn) btn.disabled = true;
-      await api.updateProfile({ name, avatar_url });
 
-      const updatedUser = { ...(api.getCurrentUser() || {}), name, avatar_url };
+      // Nếu người dùng vừa chọn ảnh mà chưa upload xong -> upload trước khi lưu hồ sơ
+      if (this._pendingAvatarDataUrl) {
+        const upRes = await api.uploadAvatar(this._pendingAvatarDataUrl);
+        if (upRes?.avatar_url) {
+          avatar_url = upRes.avatar_url;
+          this._pendingAvatarDataUrl = null;
+          const hiddenInput = document.getElementById('profileAvatarInput');
+          if (hiddenInput) hiddenInput.value = avatar_url;
+        }
+      }
+
+      const res = await api.updateProfile({ name, avatar_url });
+      const finalAvatar = res?.avatar_url !== undefined ? res.avatar_url : avatar_url;
+
+      const updatedUser = { ...(api.getCurrentUser() || {}), name, avatar_url: finalAvatar };
       api.setCurrentUser(updatedUser);
       this.updateUI(updatedUser);
       this.closeProfileModal();
       if (window.showToast) window.showToast('Cập nhật hồ sơ thành công!', 'success');
     } catch (err) {
-      if (window.showToast) window.showToast(err.message, 'error');
+      const msg = err.status === 404
+        ? 'Backend đang chạy bản cũ (chưa có API tải ảnh). Vui lòng tắt và chạy lại backend/server.js!'
+        : err.message;
+      if (window.showToast) window.showToast(msg, 'error');
     } finally {
       if (btn) btn.disabled = false;
     }

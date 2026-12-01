@@ -51,14 +51,18 @@ const tasksModule = {
 
   renderCategoryOptions() {
     const select = document.getElementById('taskCategorySelect');
-    if (!select) return;
-    select.innerHTML = '<option value="">Khác</option>';
-    this.categories.forEach(cat => {
-      const opt = document.createElement('option');
-      opt.value = cat.category_id;
-      opt.textContent = cat.name;
-      select.appendChild(opt);
-    });
+    if (select) {
+      select.innerHTML = '<option value="">Khác</option>';
+      this.categories.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat.category_id;
+        opt.textContent = cat.name;
+        select.appendChild(opt);
+      });
+    }
+    if (window.app?.refreshGlobalCategoryFilter) {
+      window.app.refreshGlobalCategoryFilter();
+    }
   },
 
   async loadTasks() {
@@ -204,6 +208,30 @@ const tasksModule = {
     }
   },
 
+  getFilteredTasks() {
+    const norm = (s) => window.normalizeSearchText
+      ? window.normalizeSearchText(s)
+      : String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().trim();
+
+    const keyword = norm(document.getElementById('globalSearchInput')?.value || '');
+    const catFilter = document.getElementById('globalCategoryFilter')?.value || '';
+    const catLookup = new Map((this.categories || []).map(c => [String(c.category_id), c.name]));
+
+    return (this.tasks || []).filter(t => {
+      if (keyword) {
+        const catName = t.category_name || catLookup.get(String(t.category_id || '')) || '';
+        const hay = norm(`${t.title || ''} ${t.description || ''} ${catName}`);
+        if (!hay.includes(keyword)) return false;
+      }
+      if (catFilter === '__NONE__') {
+        if (t.category_id) return false;
+      } else if (catFilter) {
+        if (String(t.category_id || '') !== catFilter) return false;
+      }
+      return true;
+    });
+  },
+
   renderMatrix() {
     const q1List = document.getElementById('quadrantDoList');
     const q2List = document.getElementById('quadrantPlanList');
@@ -222,7 +250,7 @@ const tasksModule = {
     const URGENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // Khẩn cấp: hạn <= 7 ngày (1 tuần) hoặc đã quá hạn
 
     // Sắp xếp việc chưa xong lên trên, việc đã hoàn thành xuống dưới trong cùng ô
-    const orderedTasks = [...this.tasks].sort((a, b) => {
+    const orderedTasks = [...this.getFilteredTasks()].sort((a, b) => {
       const aDone = a.status === 'COMPLETED' ? 1 : 0;
       const bDone = b.status === 'COMPLETED' ? 1 : 0;
       return aDone - bDone;
@@ -311,8 +339,8 @@ const tasksModule = {
       const isToday = colDate.getTime() === today.getTime();
       const dateStr = `${colDate.getFullYear()}-${pad(colDate.getMonth() + 1)}-${pad(colDate.getDate())}`;
 
-      // Lọc các tasks có due_at thuộc ngày này
-      const dayTasks = this.tasks.filter(t => t.due_at && t.due_at.startsWith(dateStr));
+      // Lọc các tasks có due_at thuộc ngày này (kết hợp tìm kiếm & lọc danh mục)
+      const dayTasks = this.getFilteredTasks().filter(t => t.due_at && t.due_at.startsWith(dateStr));
 
       const colEl = document.createElement('div');
       colEl.className = `weekly-col ${isToday ? 'is-today-col' : ''}`;

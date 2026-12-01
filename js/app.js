@@ -14,6 +14,7 @@ const app = {
     this.initTheme();
     this.initNavigation();
     this.initToast();
+    this.initGlobalFilter();
 
     // Khởi tạo các module con (hỗ trợ cả window object lẫn scope cục bộ)
     const authMod = window.auth || (typeof auth !== 'undefined' ? auth : null);
@@ -138,6 +139,216 @@ const app = {
       window.adminModule.loadDashboard();
       window.adminModule.loadUsers();
     }
+  },
+
+  normalizeSearchText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'd')
+      .toLowerCase()
+      .trim();
+  },
+
+  refreshGlobalCategoryFilter() {
+    const filterSelect = document.getElementById('globalCategoryFilter');
+    if (!filterSelect) return;
+
+    const prev = filterSelect.value;
+    const merged = [];
+    const seen = new Set();
+    const sources = [
+      ...(window.calendarModule?.categories || []),
+      ...(window.tasksModule?.categories || [])
+    ];
+    sources.forEach(cat => {
+      const id = String(cat.category_id);
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push(cat);
+      }
+    });
+
+    filterSelect.innerHTML = '<option value="">Tất cả danh mục</option><option value="__NONE__">Khác</option>';
+    merged.forEach(cat => {
+      const opt = document.createElement('option');
+      opt.value = String(cat.category_id);
+      opt.textContent = cat.name;
+      filterSelect.appendChild(opt);
+    });
+    if (prev && (prev === '__NONE__' || seen.has(prev))) {
+      filterSelect.value = prev;
+    }
+  },
+
+  initGlobalFilter() {
+    window.normalizeSearchText = (str) => this.normalizeSearchText(str);
+
+    const searchInput = document.getElementById('globalSearchInput');
+    const catSelect = document.getElementById('globalCategoryFilter');
+    const dropdown = document.getElementById('globalSearchResults');
+
+    const applyAll = (showDropdown = true) => {
+      if (window.calendarModule && window.calendarModule.renderFilteredCalendarEvents) {
+        window.calendarModule.renderFilteredCalendarEvents();
+      }
+      if (window.tasksModule && window.tasksModule.render) {
+        window.tasksModule.render();
+      }
+      if (showDropdown) {
+        this.renderGlobalSearchDropdown();
+      }
+    };
+
+    if (searchInput) {
+      searchInput.addEventListener('input', () => applyAll(true));
+      searchInput.addEventListener('search', () => applyAll(true));
+      searchInput.addEventListener('focus', () => {
+        if (searchInput.value.trim()) {
+          this.renderGlobalSearchDropdown();
+        }
+      });
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          dropdown?.classList.add('hidden');
+          searchInput.blur();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          applyAll(true);
+          const firstBtn = dropdown?.querySelector('.search-result-item');
+          if (firstBtn) firstBtn.click();
+        }
+      });
+    }
+
+    if (catSelect) {
+      catSelect.addEventListener('change', () => applyAll(Boolean(searchInput?.value.trim())));
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!dropdown || dropdown.classList.contains('hidden')) return;
+      if (!e.target.closest('.topbar-search-wrap')) {
+        dropdown.classList.add('hidden');
+      }
+    });
+
+    window.addEventListener('auth:logout', () => {
+      if (searchInput) searchInput.value = '';
+      if (catSelect) catSelect.value = '';
+      dropdown?.classList.add('hidden');
+    });
+  },
+
+  renderGlobalSearchDropdown() {
+    const dropdown = document.getElementById('globalSearchResults');
+    const searchInput = document.getElementById('globalSearchInput');
+    if (!dropdown || !searchInput) return;
+
+    const rawKeyword = searchInput.value.trim();
+    if (!rawKeyword) {
+      dropdown.classList.add('hidden');
+      dropdown.innerHTML = '';
+      return;
+    }
+
+    const esc = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const matchedEvents = window.calendarModule?.getFilteredEvents
+      ? window.calendarModule.getFilteredEvents()
+      : [];
+    const matchedTasks = window.tasksModule?.getFilteredTasks
+      ? window.tasksModule.getFilteredTasks()
+      : [];
+
+    dropdown.innerHTML = '';
+
+    if (matchedEvents.length === 0 && matchedTasks.length === 0) {
+      dropdown.innerHTML = `<div class="search-results-empty">Không tìm thấy sự kiện hoặc nhiệm vụ nào khớp với "<b>${esc(rawKeyword)}</b>".</div>`;
+      dropdown.classList.remove('hidden');
+      return;
+    }
+
+    const fmtDateTime = (dt) => {
+      if (!dt) return '';
+      const clean = String(dt).replace(' ', 'T').replace('.000Z', '');
+      const d = new Date(clean);
+      if (isNaN(d.getTime())) return String(dt).slice(0, 16);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    if (matchedEvents.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'search-results-section-title';
+      sec.textContent = `📅 Sự kiện (${matchedEvents.length})`;
+      dropdown.appendChild(sec);
+
+      matchedEvents.slice(0, 8).forEach(ev => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'search-result-item';
+        const color = ev.category_color || '#7c3aed';
+        const metaParts = [fmtDateTime(ev.start_at)];
+        if (ev.category_name) metaParts.push(ev.category_name);
+        btn.innerHTML = `
+          <span class="search-result-dot" style="background:${esc(color)};"></span>
+          <div class="search-result-body">
+            <div class="search-result-title">${esc(ev.title)}</div>
+            <div class="search-result-meta">${esc(metaParts.filter(Boolean).join(' · '))}</div>
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          dropdown.classList.add('hidden');
+          this.switchView('week');
+          if (ev.start_at && window.calendarModule?.calendar) {
+            const startIso = String(ev.start_at).replace(' ', 'T').replace('.000Z', '');
+            window.calendarModule.calendar.gotoDate(startIso);
+          }
+          window.calendarModule?.openEditModal?.(ev);
+        });
+        dropdown.appendChild(btn);
+      });
+    }
+
+    if (matchedTasks.length > 0) {
+      const sec = document.createElement('div');
+      sec.className = 'search-results-section-title';
+      sec.textContent = `📝 Ghi chú / Nhiệm vụ (${matchedTasks.length})`;
+      dropdown.appendChild(sec);
+
+      matchedTasks.slice(0, 8).forEach(task => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'search-result-item';
+        const isDone = task.status === 'COMPLETED';
+        const color = isDone ? '#10b981' : (task.priority === 'HIGH' ? '#ef4444' : task.priority === 'MEDIUM' ? '#f59e0b' : '#6366f1');
+        const metaParts = [
+          isDone ? 'Đã xong' : 'Đang làm',
+          task.due_at ? `Hạn ${fmtDateTime(task.due_at)}` : 'Không hạn'
+        ];
+        btn.innerHTML = `
+          <span class="search-result-dot" style="background:${color};"></span>
+          <div class="search-result-body">
+            <div class="search-result-title ${isDone ? 'is-done' : ''}">${esc(task.title)}</div>
+            <div class="search-result-meta">${esc(metaParts.join(' · '))}</div>
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          dropdown.classList.add('hidden');
+          this.switchView('deadline');
+          window.tasksModule?.openEditModal?.(task);
+        });
+        dropdown.appendChild(btn);
+      });
+    }
+
+    dropdown.classList.remove('hidden');
   },
 
   initToast() {

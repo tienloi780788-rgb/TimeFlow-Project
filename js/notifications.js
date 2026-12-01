@@ -5,6 +5,8 @@
 const notificationsModule = {
   notifications: [],
   _pollTimer: null,
+  _seenIds: new Set(),
+  _initialized: false,
 
   async init() {
     this.bindEvents();
@@ -14,6 +16,8 @@ const notificationsModule = {
     }
 
     window.addEventListener('auth:loginSuccess', async () => {
+      this._seenIds.clear();
+      this._initialized = false;
       await this.loadNotifications();
       this.startPolling();
     });
@@ -21,6 +25,8 @@ const notificationsModule = {
     window.addEventListener('auth:logout', () => {
       this.stopPolling();
       this.notifications = [];
+      this._seenIds.clear();
+      this._initialized = false;
       this.render();
     });
   },
@@ -28,8 +34,8 @@ const notificationsModule = {
   startPolling() {
     this.stopPolling();
     this._pollTimer = setInterval(() => {
-      if (api.getToken()) this.loadNotifications();
-    }, 60000);
+      if (api.getToken()) this.loadNotifications(true);
+    }, 30000);
   },
 
   stopPolling() {
@@ -70,10 +76,22 @@ const notificationsModule = {
     }
   },
 
-  async loadNotifications() {
+  async loadNotifications(showPopupForNew = false) {
     try {
       const res = await api.getNotifications();
-      this.notifications = res.data || [];
+      const list = res.data || [];
+
+      if (showPopupForNew && this._initialized && window.showToast) {
+        const freshUnread = list.filter(n => !n.is_read && !this._seenIds.has(n.notification_id));
+        if (freshUnread.length > 0) {
+          const latest = freshUnread[0];
+          window.showToast(`${latest.title}${latest.message ? ' — ' + latest.message : ''}`, 'info');
+        }
+      }
+
+      list.forEach(n => this._seenIds.add(n.notification_id));
+      this._initialized = true;
+      this.notifications = list;
       this.render();
     } catch (err) {
       console.warn('Lỗi tải thông báo:', err.message);

@@ -89,6 +89,17 @@
 
           <div class="spacer"></div>
 
+          <!-- Tìm kiếm & Lọc nhanh (Sự kiện + Nhiệm vụ) -->
+          <div class="topbar-filter-group">
+            <div class="topbar-search-wrap">
+              <input type="search" id="globalSearchInput" class="topbar-search-input" placeholder="🔍 Tìm sự kiện, nhiệm vụ..." autocomplete="off" />
+              <div id="globalSearchResults" class="search-results-dropdown hidden"></div>
+            </div>
+            <select id="globalCategoryFilter" class="topbar-cat-select" title="Lọc theo danh mục">
+              <option value="">Tất cả danh mục</option>
+            </select>
+          </div>
+
           <!-- Notification Bell -->
           <div class="notif-wrapper">
             <button id="notifBtn" class="icon-btn notif-bell" title="Thông báo">
@@ -474,12 +485,12 @@
         <div id="loginSection">
           <h2 class="modal-h2">Đăng nhập TimeFlow</h2>
           <p class="modal-sub">Quản lý lịch trình và nhiệm vụ thông minh</p>
-          <form id="loginForm">
+          <form id="loginForm" autocomplete="off">
             <label class="form-label">Email
-              <input type="email" id="loginEmail" required placeholder="name@example.com" class="form-control" />
+              <input type="email" id="loginEmail" required placeholder="name@example.com" class="form-control" autocomplete="off" />
             </label>
             <label class="form-label">Mật khẩu
-              <input type="password" id="loginPassword" required placeholder="••••••••" class="form-control" />
+              <input type="password" id="loginPassword" required placeholder="••••••••" class="form-control" autocomplete="new-password" />
             </label>
             <button type="submit" id="loginSubmitBtn" class="btn-primary w-100 mt-2">Đăng nhập</button>
             <div class="switch-auth-text">
@@ -492,15 +503,15 @@
         <div id="registerSection" class="hidden">
           <h2 class="modal-h2">Tạo tài khoản mới</h2>
           <p class="modal-sub">Trải nghiệm quản lý thời gian tích hợp AI</p>
-          <form id="registerForm">
+          <form id="registerForm" autocomplete="off">
             <label class="form-label">Họ và tên
-              <input type="text" id="regName" required placeholder="Nguyễn Văn A" class="form-control" />
+              <input type="text" id="regName" required placeholder="Nguyễn Văn A" class="form-control" autocomplete="off" />
             </label>
             <label class="form-label">Email
-              <input type="email" id="regEmail" required placeholder="name@example.com" class="form-control" />
+              <input type="email" id="regEmail" required placeholder="name@example.com" class="form-control" autocomplete="off" />
             </label>
             <label class="form-label">Mật khẩu (ít nhất 6 ký tự)
-              <input type="password" id="regPassword" required minlength="6" placeholder="••••••••" class="form-control" />
+              <input type="password" id="regPassword" required minlength="6" placeholder="••••••••" class="form-control" autocomplete="new-password" />
             </label>
             <button type="submit" id="regSubmitBtn" class="btn-primary w-100 mt-2">Đăng ký</button>
             <div class="switch-auth-text">
@@ -779,9 +790,19 @@
           <label class="form-label">Họ và tên *
             <input type="text" id="profileNameInput" class="form-control" required placeholder="Nhập họ tên mới..." />
           </label>
-          <label class="form-label">URL Ảnh đại diện (Avatar)
-            <input type="url" id="profileAvatarInput" class="form-control" placeholder="https://example.com/avatar.png" />
-          </label>
+          <div class="form-label">Ảnh đại diện (Avatar)
+            <div class="profile-avatar-picker">
+              <div class="profile-avatar-preview" id="profileAvatarPreview">👤</div>
+              <div class="profile-avatar-controls">
+                <div class="profile-avatar-btn-row">
+                  <button type="button" id="pickAvatarBtn" class="btn-upload-avatar">📷 Tải ảnh từ máy tính</button>
+                  <button type="button" id="removeAvatarBtn" class="btn-remove-avatar hidden" title="Xóa ảnh đại diện">✕ Xóa</button>
+                </div>
+              </div>
+            </div>
+            <input type="file" id="profileAvatarFileInput" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+            <input type="hidden" id="profileAvatarInput" />
+          </div>
           <div class="modal-footer-custom" style="justify-content: flex-end; margin-top: 14px;">
             <button type="button" class="btn-cancel-custom" id="cancelProfileBtn">Đóng</button>
             <button type="submit" id="saveProfileBtn" class="btn-submit-custom">Lưu hồ sơ</button>

@@ -91,6 +91,9 @@ const api = {
   updateProfile(data) {
     return this.request('/auth/profile', { method: 'PUT', body: JSON.stringify(data) });
   },
+  uploadAvatar(image) {
+    return this.request('/auth/avatar', { method: 'POST', body: JSON.stringify({ image }) });
+  },
   changePassword(data) {
     return this.request('/auth/change-password', { method: 'PUT', body: JSON.stringify(data) });
   },

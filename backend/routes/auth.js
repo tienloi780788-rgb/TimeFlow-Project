@@ -6,9 +6,13 @@
 
 const express  = require('express');
 const router   = express.Router();
+const fs       = require('fs');
+const path     = require('path');
 const bcrypt   = require('bcryptjs');
 const jwt      = require('jsonwebtoken');
 const { verifyToken } = require('../middleware/auth');
+
+const AVATARS_DIR = path.join(__dirname, '..', 'uploads', 'avatars');
 
 const JWT_SECRET     = process.env.JWT_SECRET     || 'timeflow_secret_key_change_me_in_production';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1d';
@@ -99,7 +103,7 @@ router.post('/login', async (req, res) => {
     const db = getDb(req);
 
     const [rows] = await db.promise().query(
-      'SELECT user_id, name, email, password_hash, role, status FROM users WHERE email = ?',
+      'SELECT user_id, name, email, avatar_url, password_hash, role, status FROM users WHERE email = ?',
       [email.trim().toLowerCase()]
     );
 
@@ -124,7 +128,14 @@ router.post('/login', async (req, res) => {
       success: true,
       message: 'Đăng nhập thành công.',
       token,
-      user: { user_id: user.user_id, name: user.name, email: user.email, role: user.role, status: user.status }
+      user: {
+        user_id: user.user_id,
+        name: user.name,
+        email: user.email,
+        avatar_url: user.avatar_url || null,
+        role: user.role,
+        status: user.status
+      }
     });
   } catch (err) {
     console.error('[POST /auth/login]', err);
@@ -153,14 +164,54 @@ router.get('/profile', verifyToken, async (req, res) => {
 });
 
 // ----------------------------------------------------------------
+// Helper: Lưu ảnh đại diện base64 ra thư mục uploads/avatars
+// ----------------------------------------------------------------
+function saveBase64Avatar(userId, image, req) {
+  const match = String(image).match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) {
+    const err = new Error('Định dạng ảnh không được hỗ trợ (chỉ chấp nhận PNG, JPG, WebP, GIF).');
+    err.status = 400;
+    throw err;
+  }
+
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const base64Clean = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(base64Clean, 'base64');
+  if (buffer.length > 2 * 1024 * 1024) {
+    const err = new Error('Ảnh đại diện vượt quá dung lượng cho phép (tối đa 2MB).');
+    err.status = 400;
+    throw err;
+  }
+
+  fs.mkdirSync(AVATARS_DIR, { recursive: true });
+
+  const prefix = `user_${userId}_`;
+  try {
+    fs.readdirSync(AVATARS_DIR)
+      .filter(f => f.startsWith(prefix))
+      .forEach(f => fs.unlinkSync(path.join(AVATARS_DIR, f)));
+  } catch (_) { /* bỏ qua nếu không xóa được file cũ */ }
+
+  const filename = `${prefix}${Date.now()}.${ext}`;
+  fs.writeFileSync(path.join(AVATARS_DIR, filename), buffer);
+
+  return `${req.protocol}://${req.get('host')}/uploads/avatars/${filename}`;
+}
+
+// ----------------------------------------------------------------
 // PUT /api/auth/profile  (cần đăng nhập) – cập nhật tên + avatar
 // Body: { name, avatar_url }
 // ----------------------------------------------------------------
 router.put('/profile', verifyToken, async (req, res) => {
   try {
-    const { name, avatar_url } = req.body;
+    const { name } = req.body;
+    let { avatar_url } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: 'Tên không được để trống.' });
+    }
+
+    if (typeof avatar_url === 'string' && avatar_url.startsWith('data:image/')) {
+      avatar_url = saveBase64Avatar(req.user.user_id, avatar_url, req);
     }
 
     const db = getDb(req);
@@ -169,10 +220,49 @@ router.put('/profile', verifyToken, async (req, res) => {
       [name.trim(), avatar_url || null, req.user.user_id]
     );
 
-    return res.status(200).json({ success: true, message: 'Cập nhật hồ sơ thành công.' });
+    return res.status(200).json({
+      success: true,
+      message: 'Cập nhật hồ sơ thành công.',
+      avatar_url: avatar_url || null
+    });
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     console.error('[PUT /auth/profile]', err);
     return res.status(500).json({ success: false, message: 'Lỗi hệ thống.' });
+  }
+});
+
+// ----------------------------------------------------------------
+// POST /api/auth/avatar  (cần đăng nhập) – tải ảnh đại diện từ máy tính
+// Body: { image: "data:image/jpeg;base64,..." }
+// ----------------------------------------------------------------
+router.post('/avatar', verifyToken, async (req, res) => {
+  try {
+    const { image } = req.body || {};
+    if (!image || typeof image !== 'string') {
+      return res.status(400).json({ success: false, message: 'Vui lòng chọn tệp ảnh hợp lệ.' });
+    }
+
+    const avatarUrl = saveBase64Avatar(req.user.user_id, image, req);
+    const db = getDb(req);
+    await db.promise().query(
+      'UPDATE users SET avatar_url = ? WHERE user_id = ?',
+      [avatarUrl, req.user.user_id]
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Cập nhật ảnh đại diện thành công.',
+      avatar_url: avatarUrl
+    });
+  } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    console.error('[POST /auth/avatar]', err);
+    return res.status(500).json({ success: false, message: 'Không thể lưu ảnh đại diện. Vui lòng thử lại.' });
   }
 });
 
